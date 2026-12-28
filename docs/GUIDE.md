@@ -1,5 +1,7 @@
 # NotchPulse user guide
 
+[First-time setup](GETTING_STARTED.md) · [한국어 연결 안내](GETTING_STARTED.ko.md) · [21-second demo](../README.md#demo)
+
 Small, rounded status lights extend directly from the Mac camera notch. Each bar shows the state of a session. Open **NotchPulse.app** to start it. There is no Dock icon or hardware requirement. The Apple silicon release runs on macOS 15 or later and is signed locally.
 
 ## Using the bars

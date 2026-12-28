@@ -2,6 +2,8 @@
 
 <p align="center">
   <b><a href="https://github.com/EMDPLab/notchpulse-codex/releases/latest">Download for Mac</a></b> &nbsp; · &nbsp;
+  <b><a href="docs/GETTING_STARTED.md">First-time setup</a></b> &nbsp; · &nbsp;
+  <a href="#demo">21s demo</a> &nbsp; · &nbsp;
   <a href="README.ko.md">한국어</a> &nbsp; · &nbsp;
   <a href="docs/GUIDE.md">User guide</a> &nbsp; · &nbsp;
   <a href="LICENSE">MIT license</a>
@@ -10,6 +12,16 @@
 **NotchPulse turns the edges of your MacBook notch into status lights for Codex.** Local sessions sit on the left. Remote sessions sit on the right. Each gets a small bar, so you can see a test run finish on your Mac while a session on another machine waits for your approval.
 
 Click either side, then select a conversation to open it in Codex. You can aim for the top edge of the screen, including the gaps between the lights.
+
+**First time here?** Local tasks appear automatically. For remote tasks, connect the computers in the ChatGPT desktop app first.
+
+[Install](docs/GETTING_STARTED.md#install) · [Test locally](docs/GETTING_STARTED.md#local) · [Pair another computer](docs/GETTING_STARTED.md#remote) · [SSH](docs/GETTING_STARTED.md#ssh) · [Troubleshooting](docs/GETTING_STARTED.md#help)
+
+## Demo
+
+![A local task finishes. A remote task asks a question. After answering in Codex, select Done on the right to reopen the remote test results.](docs/assets/walkthrough-en.gif)
+
+[Download the 21-second MP4](https://github.com/EMDPLab/notchpulse-codex/releases/download/v1.5.2/NotchPulse-demo-en.mp4) · Illustrated with sample sessions. Answer in Codex, then choose **Done** from the notch menu to read the result.
 
 ## Read the lights
 
@@ -27,7 +39,8 @@ Three lights stack on each side by default. A fourth session adds another column
 
 1. Download the **macOS arm64 ZIP** from [Releases](https://github.com/EMDPLab/notchpulse-codex/releases/latest). The prebuilt app requires Apple silicon and macOS 15 or later.
 2. Unzip it, move **NotchPulse.app** to Applications and open it. The app lives in the menu bar. On a display without a notch, the two groups appear side by side.
-3. Start a Codex task or choose **Preview Signals → Multiple Sessions** to see the lights change. Click a green row to return to the conversation. **Option-click** a local row to reveal its folder in Finder.
+3. Choose **Preview Signals → Multiple Sessions** for a three-second display check. For a [real local test](docs/GETTING_STARTED.md#local), ask Codex to summarize a project on this Mac. Watch the left side change from amber to green.
+4. To monitor another computer, [connect the host](docs/GETTING_STARTED.md#remote), open a project on it from this Mac and send a request. Look for **Codex Remote** in the right menu.
 
 The download is ad hoc signed and has no Apple notarization. macOS may block it on first launch. You can [build it locally](#build-from-source) with Xcode. A SHA-256 checksum accompanies each release.
 
@@ -36,7 +49,7 @@ The download is ad hoc signed and has no Apple notarization. macOS may block it 
 - **Local.** Codex and Claude Code work from local session files. Conversation links are specific to Codex. Optional hooks add event coverage and support for OpenCode 2 and Antigravity.
 - **Remote.** Keep the Codex desktop app connected to the remote host. NotchPulse reads the host catalog and events already delivered to this Mac. There's nothing extra to install on the other computer. Remote links include the original host.
 - **Limits.** A missing desktop event can delay or hide a status change. A working remote session expires after ten minutes of silence. Codex updates can change the underlying formats. See [how detection works](docs/ARCHITECTURE.md).
-- **Privacy.** NotchPulse makes no network requests. It reads local session data, including titles and folder paths. Optional hooks write filtered status metadata locally. [Hook setup and removal](docs/GUIDE.md#what-it-watches) are manual.
+- **Privacy.** NotchPulse makes no network requests. It reads local session data, including titles and folder paths. Optional hooks write filtered status metadata locally. [Hook setup and removal](docs/GETTING_STARTED.md#agents) are manual.
 
 ## Build from source
 

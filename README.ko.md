@@ -2,6 +2,8 @@
 
 <p align="center">
   <b><a href="https://github.com/EMDPLab/notchpulse-codex/releases/latest">Mac용 다운로드</a></b> &nbsp; · &nbsp;
+  <b><a href="docs/GETTING_STARTED.ko.md">처음 연결하기</a></b> &nbsp; · &nbsp;
+  <a href="#demo">21초 데모</a> &nbsp; · &nbsp;
   <a href="README.md">English</a> &nbsp; · &nbsp;
   <a href="docs/GUIDE.md">상세 사용법 (영문)</a> &nbsp; · &nbsp;
   <a href="LICENSE">MIT 라이선스</a>
@@ -10,6 +12,17 @@
 **NotchPulse는 맥북 노치 양옆에 Codex 세션 상태를 표시합니다.** 내 Mac에서 돌린 테스트가 끝나면 왼쪽 막대가 초록색으로 바뀝니다. 원격 컴퓨터에서 승인을 기다리는 작업이 있으면 오른쪽 막대가 빨간색으로 바뀝니다.
 
 원하는 쪽을 클릭한 뒤 목록에서 대화 제목을 선택하면 해당 Codex 대화가 열립니다. 막대 사이의 빈틈과 화면 맨 위까지 클릭할 수 있습니다.
+
+**처음이신가요?** 이 Mac의 작업은 자동으로 감지합니다. 원격 작업은 ChatGPT 데스크톱 앱에서 컴퓨터를 먼저 연결하세요.
+
+[설치와 첫 실행](docs/GETTING_STARTED.ko.md#install) · [로컬 테스트](docs/GETTING_STARTED.ko.md#local) · [다른 컴퓨터 연결](docs/GETTING_STARTED.ko.md#remote) · [SSH](docs/GETTING_STARTED.ko.md#ssh) · [문제 해결](docs/GETTING_STARTED.ko.md#help)
+
+<a id="demo"></a>
+## 21초 사용 데모
+
+![로컬 작업이 완료되고 원격 세션에 질문이 도착합니다. Codex에서 답변한 뒤 노치 오른쪽의 Done 항목을 눌러 테스트 결과를 확인합니다.](docs/assets/walkthrough-ko.gif)
+
+[한국어 MP4 다운로드](https://github.com/EMDPLab/notchpulse-codex/releases/download/v1.5.2/NotchPulse-demo-ko.mp4) · 예시 세션으로 구성한 애니메이션입니다. 질문에는 Codex에서 답하고, 작업이 끝나면 노치 옆 메뉴에서 **Done**을 선택하세요.
 
 ## 색상 읽는 법
 
@@ -27,7 +40,8 @@
 
 1. [최신 릴리스](https://github.com/EMDPLab/notchpulse-codex/releases/latest)에서 **macOS arm64 ZIP**을 받으세요. 배포 파일은 Apple silicon Mac과 macOS 15 이상에서 작동합니다.
 2. 압축을 풀고 **NotchPulse.app**을 응용 프로그램 폴더로 옮긴 뒤 실행하세요. 노치가 없는 화면에서는 메뉴 막대에 두 그룹이 나란히 나타납니다.
-3. Codex에서 작업을 시작하거나 **Preview Signals → Multiple Sessions**로 색상을 미리 확인하세요. 메뉴에서 완료 항목을 고르면 대화가 열립니다. 로컬 항목을 ⌥ Option 키와 함께 클릭하면 Finder에서 작업 폴더를 볼 수 있습니다.
+3. **Preview Signals → Multiple Sessions**로 3초간 표시등을 확인하세요. 실제 연결은 [로컬 테스트](docs/GETTING_STARTED.ko.md#local)로 확인할 수 있습니다. 이 Mac의 프로젝트에서 Codex에 폴더 요약을 요청하면 왼쪽이 주황색에서 초록색으로 바뀝니다.
+4. 원격 작업에는 [컴퓨터 연결 안내](docs/GETTING_STARTED.ko.md#remote)를 따라 호스트를 추가하세요. 이 Mac에서 해당 호스트의 프로젝트를 열어 요청을 보내고 오른쪽의 **Codex Remote** 항목을 확인하세요.
 
 배포 앱에는 임시 서명만 적용했습니다. Apple 공증을 받지 않아 macOS가 첫 실행을 차단할 수 있습니다. 아래 명령으로 직접 빌드할 수도 있습니다. 릴리스에는 파일 확인용 SHA-256 체크섬을 함께 제공합니다.
 
@@ -36,7 +50,7 @@
 - **로컬**에서는 Codex와 Claude Code가 남긴 세션 파일을 읽습니다. 대화로 바로 이동하는 기능은 Codex에서 지원합니다. OpenCode 2와 Antigravity는 별도로 훅을 설정해야 합니다.
 - **원격**에서는 Codex 데스크톱 앱이 이 Mac으로 전달한 이벤트와 호스트 목록을 사용합니다. 원격 컴퓨터에 별도 프로그램을 설치할 필요가 없습니다. Codex 연결을 유지해야 하며, 대화를 열 때는 원래 호스트를 지정합니다.
 - **감지 한계**가 있습니다. Codex 이벤트가 누락되면 상태 전환이 늦거나 표시되지 않을 수 있습니다. 원격 작업 신호가 10분간 없으면 작업 중 표시가 사라집니다. Codex 업데이트에 따라 동작이 달라질 수 있습니다.
-- **NotchPulse 자체는 네트워크 요청을 보내지 않습니다.** 대화 제목과 폴더 경로 등은 이 Mac에서 읽습니다. 선택적으로 훅을 설치하면 일부 상태 정보를 로컬에 기록합니다. [훅 설정과 제거 방법](docs/GUIDE.md#what-it-watches)을 참고하세요.
+- **NotchPulse 자체는 네트워크 요청을 보내지 않습니다.** 대화 제목과 폴더 경로 등은 이 Mac에서 읽습니다. 선택적으로 훅을 설치하면 일부 상태 정보를 로컬에 기록합니다. [훅 설정과 제거 방법](docs/GETTING_STARTED.ko.md#agents)을 참고하세요.
 
 ## 직접 빌드하기
 
