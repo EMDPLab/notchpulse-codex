@@ -1,8 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-BUILD_DIR="$PWD/.build"
-if [[ -n "$NOTCHPULSE_BUILD_DIR" ]]; then BUILD_DIR="$NOTCHPULSE_BUILD_DIR"; fi
+BUILD_DIR="${NOTCHPULSE_BUILD_DIR:-$PWD/.build}"
 swift build -c release --scratch-path "$BUILD_DIR"
 BIN="$(swift build -c release --scratch-path "$BUILD_DIR" --show-bin-path)"
 OUT="$BUILD_DIR/NotchPulse.app"
