@@ -1,0 +1,57 @@
+![노치 왼쪽에는 로컬 세션, 오른쪽에는 원격 세션이 표시됩니다. 작업이 끝나거나 입력이 필요할 때 막대 색이 바뀝니다.](docs/assets/notchpulse.gif)
+
+<p align="center">
+  <b><a href="https://github.com/EMDPLab/notchpulse-codex/releases/latest">Mac용 다운로드</a></b> &nbsp; · &nbsp;
+  <a href="README.md">English</a> &nbsp; · &nbsp;
+  <a href="docs/GUIDE.md">상세 사용법 (영문)</a> &nbsp; · &nbsp;
+  <a href="LICENSE">MIT 라이선스</a>
+</p>
+
+**NotchPulse는 맥북 노치 양옆에 Codex 세션 상태를 표시합니다.** 내 Mac에서 돌린 테스트가 끝나면 왼쪽 막대가 초록색으로 바뀝니다. 원격 컴퓨터에서 승인을 기다리는 작업이 있으면 오른쪽 막대가 빨간색으로 바뀝니다.
+
+원하는 쪽을 클릭한 뒤 목록에서 대화 제목을 선택하면 해당 Codex 대화가 열립니다. 막대 사이의 빈틈과 화면 맨 위까지 클릭할 수 있습니다.
+
+## 색상 읽는 법
+
+| 표시 | 의미 |
+| --- | --- |
+| 🟠 밝기가 바뀌는 주황색 | 작업 중 |
+| 🔴 계속 켜진 빨간색 | 답변 또는 승인 필요 |
+| 🟢 초록색 | 완료 |
+| 🔴 두 번씩 깜박이는 빨간색 | 작업 중단 또는 오류 |
+| 🔵 파란색 | 빈자리 |
+
+각 방향에 세 칸씩 표시합니다. 세션이 네 개가 되면 두 번째 열이 생기고, 여섯 개를 넘으면 마지막 칸에 나머지 세션을 모아 보여줍니다. 다른 작업이 진행 중이어도 완료된 세션은 최대 20분간 초록색으로 남습니다. **Clear Completed**를 누르면 선택한 쪽의 완료 표시만 지워집니다.
+
+## 설치와 사용
+
+1. [최신 릴리스](https://github.com/EMDPLab/notchpulse-codex/releases/latest)에서 **macOS arm64 ZIP**을 받으세요. 배포 파일은 Apple silicon Mac과 macOS 15 이상에서 작동합니다.
+2. 압축을 풀고 **NotchPulse.app**을 응용 프로그램 폴더로 옮긴 뒤 실행하세요. 노치가 없는 화면에서는 메뉴 막대에 두 그룹이 나란히 나타납니다.
+3. Codex에서 작업을 시작하거나 **Preview Signals → Multiple Sessions**로 색상을 미리 확인하세요. 메뉴에서 완료 항목을 고르면 대화가 열립니다. 로컬 항목을 ⌥ Option 키와 함께 클릭하면 Finder에서 작업 폴더를 볼 수 있습니다.
+
+배포 앱에는 임시 서명만 적용했습니다. Apple 공증을 받지 않아 macOS가 첫 실행을 차단할 수 있습니다. 아래 명령으로 직접 빌드할 수도 있습니다. 릴리스에는 파일 확인용 SHA-256 체크섬을 함께 제공합니다.
+
+## 감지 범위와 개인정보
+
+- **로컬**에서는 Codex와 Claude Code가 남긴 세션 파일을 읽습니다. 대화로 바로 이동하는 기능은 Codex에서 지원합니다. OpenCode 2와 Antigravity는 별도로 훅을 설정해야 합니다.
+- **원격**에서는 Codex 데스크톱 앱이 이 Mac으로 전달한 이벤트와 호스트 목록을 사용합니다. 원격 컴퓨터에 별도 프로그램을 설치할 필요가 없습니다. Codex 연결을 유지해야 하며, 대화를 열 때는 원래 호스트를 지정합니다.
+- **감지 한계**가 있습니다. Codex 이벤트가 누락되면 상태 전환이 늦거나 표시되지 않을 수 있습니다. 원격 작업 신호가 10분간 없으면 작업 중 표시가 사라집니다. Codex 업데이트에 따라 동작이 달라질 수 있습니다.
+- **NotchPulse 자체는 네트워크 요청을 보내지 않습니다.** 대화 제목과 폴더 경로 등은 이 Mac에서 읽습니다. 선택적으로 훅을 설치하면 일부 상태 정보를 로컬에 기록합니다. [훅 설정과 제거 방법](docs/GUIDE.md#what-it-watches)을 참고하세요.
+
+## 직접 빌드하기
+
+Xcode와 Swift 6이 설치된 Mac에서 다음 명령을 실행하세요.
+
+```sh
+git clone https://github.com/EMDPLab/notchpulse-codex.git
+cd notchpulse-codex
+swift test
+scripts/build-app.sh
+open .build/NotchPulse.app
+```
+
+표시가 실제 상태와 다르면 [이슈](https://github.com/EMDPLab/notchpulse-codex/issues/new)에 macOS와 에이전트 버전, 로컬 또는 원격 여부, 증상을 알려주세요. 개인 세션 로그는 올리지 마세요.
+
+## 원본 프로젝트
+
+Stanislav Khromov의 [sidepulse-swift](https://github.com/khromov/sidepulse-swift/tree/c338fadecddc513bd7c076a87f2b427de075915a)와 Peter Kuhar의 [SidePulse](https://github.com/inteliwear/sidepulse)를 바탕으로 만들었습니다. 별도 하드웨어 없이 작동합니다. 원본 [MIT 라이선스](LICENSE)는 소스와 앱에 모두 포함했습니다.

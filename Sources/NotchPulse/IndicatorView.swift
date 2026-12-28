@@ -1,0 +1,305 @@
+import AppKit
+import PulseMonitor
+
+extension Signal {
+    var color: NSColor {
+        switch self {
+        case .idle: return NSColor(srgbRed: 0.25, green: 0.69, blue: 1, alpha: 1)
+        case .working: return NSColor(srgbRed: 1, green: 0.67, blue: 0.10, alpha: 1)
+        case .done: return NSColor(srgbRed: 0.17, green: 0.94, blue: 0.50, alpha: 1)
+        case .waiting, .error: return NSColor(srgbRed: 1, green: 0.22, blue: 0.25, alpha: 1)
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .idle, .working: return "rectangle.fill"
+        case .done: return "checkmark.circle.fill"
+        case .waiting: return "questionmark.circle.fill"
+        case .error: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    var icon: NSImage? {
+        NSImage(systemSymbolName: symbol, accessibilityDescription: rawValue)?
+            .withSymbolConfiguration(.init(paletteColors: self == .working || self == .idle ? [color] : [.white, color]))
+    }
+}
+
+final class IndicatorView: NSView {
+    private let highlight = CALayer()
+    private let backdrop = CALayer()
+    private var lamps: [CALayer] = []
+    private var grid = BarLayout(count: 1, pixels: 10)
+    private var rendered: [Signal] = []
+    private var animating = false
+    var notch: NotchLayout? {
+        didSet {
+            backdrop.isHidden = notch != nil
+            needsLayout = true
+        }
+    }
+    var onClick: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        highlight.backgroundColor = NSColor.white.withAlphaComponent(0.17).cgColor
+        highlight.isHidden = true
+        layer?.addSublayer(highlight)
+        backdrop.backgroundColor = NSColor(srgbRed: 0.075, green: 0.08, blue: 0.095, alpha: 1).cgColor
+        backdrop.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        backdrop.cornerCurve = .continuous
+        layer?.addSublayer(backdrop)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
+                                       owner: self, userInfo: nil))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let scale = window?.backingScaleFactor ?? 2
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let geometry = grid.geometry(in: bounds)
+        let bars = notch?.bars ?? geometry.bars
+        let allCorners: CACornerMask = [.layerMinXMinYCorner, .layerMinXMaxYCorner,
+                                        .layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        let outerCorners: CACornerMask = notch?.side == .right
+            ? [.layerMaxXMinYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+        if notch != nil {
+            let content = bars.reduce(CGRect.null) { $0.union($1) }
+            highlight.frame = content.insetBy(dx: -1.5, dy: -1.5).intersection(bounds)
+            highlight.maskedCorners = outerCorners
+            highlight.cornerRadius = 5
+        } else {
+            highlight.frame = bounds.insetBy(dx: 0.5, dy: 1)
+            highlight.maskedCorners = allCorners
+            highlight.cornerRadius = 6
+        }
+        backdrop.contentsScale = scale
+        backdrop.frame = geometry.background
+        backdrop.borderWidth = 1 / scale
+        backdrop.cornerRadius = min(4, geometry.background.height / 4)
+        for (lamp, rect) in zip(lamps, bars) {
+            lamp.contentsScale = scale
+            lamp.frame = rect
+            let joined = rect.minX == bounds.minX || rect.maxX == bounds.maxX
+            lamp.maskedCorners = joined ? outerCorners : allCorners
+            lamp.cornerRadius = notch == nil ? min(1, 2 / scale) : min(rect.width, rect.height) / 2
+        }
+        CATransaction.commit()
+    }
+
+    override func viewDidChangeBackingProperties() { needsLayout = true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseEntered(with event: NSEvent) { highlight.isHidden = false }
+    override func mouseExited(with event: NSEvent) { highlight.isHidden = true }
+
+    // A slow first menu build can otherwise consume the release as a dismissal.
+    override func mouseDown(with event: NSEvent) {}
+    override func rightMouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        // AppKit routes the release to the original view. Allow a small slip at the edges.
+        guard bounds.insetBy(dx: -4, dy: -4).contains(convert(event.locationInWindow, from: nil)) else { return }
+        onClick?()
+        // A menu can consume the exit event while it tracks the pointer.
+        if let window {
+            highlight.isHidden = !bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+        }
+    }
+    override func rightMouseUp(with event: NSEvent) { mouseUp(with: event) }
+    override func accessibilityPerformPress() -> Bool { onClick?(); return true }
+
+    func show(_ signals: [Signal], grid: BarLayout, animate: Bool, detail: String) {
+        if self.grid != grid {
+            self.grid = grid
+            needsLayout = true
+        }
+        if toolTip != detail { toolTip = detail; setAccessibilityLabel(detail) }
+        guard signals != rendered || animate != animating else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        while lamps.count > signals.count { lamps.removeLast().removeFromSuperlayer() }
+        while lamps.count < signals.count {
+            let lamp = CALayer()
+            layer?.addSublayer(lamp)
+            lamps.append(lamp)
+            needsLayout = true
+        }
+        for (index, signal) in signals.enumerated() {
+            if rendered.indices.contains(index), signal == rendered[index],
+               animating == animate, rendered.count == signals.count { continue }
+            let lamp = lamps[index]
+            paint(lamp, signal: signal, animate: animate)
+        }
+        rendered = signals
+        animating = animate
+    }
+
+    private func paint(_ lamp: CALayer, signal: Signal, animate: Bool) {
+        lamp.removeAllAnimations()
+        lamp.backgroundColor = signal.color.cgColor
+        guard animate else { return }
+        let cycle: CAKeyframeAnimation
+        switch signal {
+        case .working:
+            cycle = CAKeyframeAnimation(keyPath: "backgroundColor")
+            let ember = NSColor(srgbRed: 1, green: 0.46, blue: 0.035, alpha: 1).cgColor
+            let amber = NSColor(srgbRed: 1, green: 0.84, blue: 0.24, alpha: 1).cgColor
+            cycle.values = [amber, ember, amber]
+            cycle.keyTimes = [0, 0.5, 1]
+            cycle.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: 2)
+            cycle.duration = 1.75
+        case .error:
+            cycle = CAKeyframeAnimation(keyPath: "opacity")
+            cycle.values = [1, 1, 0.2, 1, 1, 0.2, 1, 1]
+            cycle.keyTimes = [0, 0.06, 0.12, 0.18, 0.25, 0.31, 0.37, 1]
+            cycle.duration = 1.8
+        default: return
+        }
+        cycle.repeatCount = .infinity
+        lamp.add(cycle, forKey: "activity")
+    }
+}
+
+final class Indicator {
+    struct Content {
+        let signals: [Signal]
+        let detail: String
+    }
+
+    private var panels: [SessionGroup: NSPanel] = [:]
+    private var views: [SessionGroup: IndicatorView] = [:]
+    private var backingPanel: NSPanel?
+    private var item: NSStatusItem?
+    private var placement = Placement.split
+    private var grids: [SessionGroup: BarLayout] = [:]
+    var onClick: ((SessionGroup) -> Void)?
+
+    private func makePanel(_ frame: NSRect, on screen: NSScreen) -> NSPanel {
+        let p = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false, screen: screen)
+        p.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        p.isOpaque = false
+        p.hasShadow = false
+        p.hidesOnDeactivate = false
+        p.isMovable = false
+        p.isReleasedWhenClosed = false
+        p.animationBehavior = .none
+        p.setFrame(frame, display: false)
+        return p
+    }
+
+    private func updateBacking(on screen: NSScreen) {
+        let outlines = placement.groups.compactMap { views[$0]?.notch?.outline }
+        guard let outline = NotchOutline(combining: outlines), backingPanel?.frame != outline.frame else { return }
+        // The black shape covers the camera. Only the two small end panels take clicks.
+        let backing = backingPanel ?? makePanel(outline.frame, on: screen)
+        backing.ignoresMouseEvents = true
+        backing.backgroundColor = .clear
+        backing.setFrame(outline.frame, display: false)
+        let shape = CAShapeLayer()
+        shape.contentsScale = screen.backingScaleFactor
+        shape.path = outline.path
+        shape.fillColor = NSColor.black.cgColor
+        let surface = NSView(frame: NSRect(origin: .zero, size: outline.frame.size))
+        surface.layer = shape
+        surface.wantsLayer = true
+        backing.contentView = surface
+        backing.orderFrontRegardless()
+        backingPanel = backing
+        for panel in panels.values { panel.orderFrontRegardless() }
+    }
+
+    func position(_ placement: Placement) {
+        self.placement = placement
+        backingPanel?.orderOut(nil)
+        backingPanel = nil
+        for panel in panels.values { panel.orderOut(nil) }
+        for view in views.values { view.removeFromSuperview() }
+        views.removeAll()
+        panels.removeAll()
+        grids.removeAll()
+        if let item { NSStatusBar.system.removeStatusItem(item) }
+        item = nil
+
+        let groups = placement.groups
+        let screen = NSScreen.screens.first { screen in
+            guard let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
+                  right.minX > left.maxX else { return false }
+            return groups.allSatisfy { placement.side(for: $0).hitFrame(left: left, right: right) != nil }
+        }
+        if screen == nil {
+            // A single status item keeps the two targets adjacent and in the same order.
+            let item = NSStatusBar.system.statusItem(withLength: Placement.minimumWidth * CGFloat(groups.count))
+            item.autosaveName = "NotchPulse"
+            self.item = item
+        }
+        for group in groups {
+            let view = IndicatorView(frame: .zero)
+            views[group] = view
+            view.onClick = { [weak self] in self?.onClick?(group) }
+            if let screen, let frame = placement.side(for: group).hitFrame(
+                left: screen.auxiliaryTopLeftArea, right: screen.auxiliaryTopRightArea) {
+                let panel = makePanel(frame, on: screen)
+                panel.backgroundColor = NSColor.black.withAlphaComponent(0.02)
+                panel.ignoresMouseEvents = false
+                view.autoresizingMask = [.width, .height]
+                panel.contentView = view
+                view.frame = NSRect(origin: .zero, size: frame.size)
+                panels[group] = panel
+            } else if let button = item?.button {
+                view.autoresizingMask = [.height]
+                button.addSubview(view)
+            }
+        }
+    }
+
+    func show(_ content: [SessionGroup: Content], pixels: Int, direction: DotDirection, animate: Bool) {
+        let screen = panels.values.first?.screen
+        let scale = screen?.backingScaleFactor ?? item?.button?.window?.backingScaleFactor ?? 2
+        let available = screen?.auxiliaryTopRightArea?.height ?? item?.button?.bounds.height ?? 0
+        let height = available > 0 ? available : NSStatusBar.system.thickness
+        let next = content.mapValues {
+            BarLayout(count: $0.signals.count, pixels: pixels, direction: direction,
+                      heightPixels: Int(height * scale), scale: scale, standardBar: item != nil)
+        }
+        if let screen, next != grids {
+            for (group, grid) in next {
+                guard let panel = panels[group],
+                      let layout = NotchLayout(grid: grid, side: placement.side(for: group),
+                                               left: screen.auxiliaryTopLeftArea, right: screen.auxiliaryTopRightArea) else { continue }
+                views[group]?.notch = layout
+                if panel.frame != layout.panel { panel.setFrame(layout.panel, display: true) }
+            }
+            updateBacking(on: screen)
+        } else if let item {
+            let length = next.values.reduce(CGFloat.zero) { $0 + $1.size.width }
+            if item.length != length { item.length = length }
+            var x: CGFloat = 0
+            for group in placement.groups {
+                guard let grid = next[group] else { continue }
+                let frame = CGRect(x: x, y: 0, width: grid.size.width, height: height)
+                if views[group]?.frame != frame { views[group]?.frame = frame }
+                x += grid.size.width
+            }
+        }
+        grids = next
+        for (group, display) in content {
+            guard let grid = grids[group] else { continue }
+            views[group]?.show(display.signals, grid: grid, animate: animate, detail: display.detail)
+        }
+    }
+
+    func open(_ menu: NSMenu, for group: SessionGroup) {
+        guard let view = views[group], let window = view.window else { return }
+        let button = window.convertToScreen(view.convert(view.bounds, to: nil))
+        let y = panels[group] != nil ? (window.screen?.auxiliaryTopRightArea?.minY ?? button.minY) : button.minY
+        menu.popUp(positioning: nil, at: NSPoint(x: button.midX - menu.size.width / 2, y: y - 3), in: nil)
+    }
+}

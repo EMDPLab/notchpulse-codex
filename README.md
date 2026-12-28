@@ -1,0 +1,57 @@
+![NotchPulse for macOS. Local sessions on the left, remote sessions on the right. The lights change as work finishes or needs input.](docs/assets/notchpulse.gif)
+
+<p align="center">
+  <b><a href="https://github.com/EMDPLab/notchpulse-codex/releases/latest">Download for Mac</a></b> &nbsp; · &nbsp;
+  <a href="README.ko.md">한국어</a> &nbsp; · &nbsp;
+  <a href="docs/GUIDE.md">User guide</a> &nbsp; · &nbsp;
+  <a href="LICENSE">MIT license</a>
+</p>
+
+**NotchPulse turns the edges of your MacBook notch into status lights for Codex.** Local sessions sit on the left. Remote sessions sit on the right. Each gets a small bar, so you can see a test run finish on your Mac while a session on another machine waits for your approval.
+
+Click either side, then select a conversation to open it in Codex. You can aim for the top edge of the screen, including the gaps between the lights.
+
+## Read the lights
+
+| Signal | What it means |
+| --- | --- |
+| 🟠 Pulsing amber | The session is working. |
+| 🔴 Steady red | A question or approval needs your attention. |
+| 🟢 Green | Work finished. Pick the row to read the result. |
+| 🔴 Double blink | The session was blocked or failed. |
+| 🔵 Blue | The slot is free. |
+
+Three lights stack on each side by default. A fourth session adds another column. After six, the last light groups the remaining sessions in a submenu. A completed session stays green for up to 20 minutes, even while another one is busy. **Clear Completed** clears only the side you clicked.
+
+## Try it on your Mac
+
+1. Download the **macOS arm64 ZIP** from [Releases](https://github.com/EMDPLab/notchpulse-codex/releases/latest). The prebuilt app requires Apple silicon and macOS 15 or later.
+2. Unzip it, move **NotchPulse.app** to Applications and open it. The app lives in the menu bar. On a display without a notch, the two groups appear side by side.
+3. Start a Codex task or choose **Preview Signals → Multiple Sessions** to see the lights change. Click a green row to return to the conversation. **Option-click** a local row to reveal its folder in Finder.
+
+The download is ad hoc signed and has no Apple notarization. macOS may block it on first launch. You can [build it locally](#build-from-source) with Xcode. A SHA-256 checksum accompanies each release.
+
+## What it can see
+
+- **Local.** Codex and Claude Code work from local session files. Conversation links are specific to Codex. Optional hooks add event coverage and support for OpenCode 2 and Antigravity.
+- **Remote.** Keep the Codex desktop app connected to the remote host. NotchPulse reads the host catalog and events already delivered to this Mac. There's nothing extra to install on the other computer. Remote links include the original host.
+- **Limits.** A missing desktop event can delay or hide a status change. A working remote session expires after ten minutes of silence. Codex updates can change the underlying formats. See [how detection works](docs/ARCHITECTURE.md).
+- **Privacy.** NotchPulse makes no network requests. It reads local session data, including titles and folder paths. Optional hooks write filtered status metadata locally. [Hook setup and removal](docs/GUIDE.md#what-it-watches) are manual.
+
+## Build from source
+
+With Xcode and Swift 6 installed, run the following in Terminal.
+
+```sh
+git clone https://github.com/EMDPLab/notchpulse-codex.git
+cd notchpulse-codex
+swift test
+scripts/build-app.sh
+open .build/NotchPulse.app
+```
+
+The Swift package has no third-party dependencies. If a light gets stuck, [open an issue](https://github.com/EMDPLab/notchpulse-codex/issues/new) with your macOS version, agent version, whether the session was local or remote, and what you saw. Please leave out private session logs.
+
+## Credits
+
+NotchPulse adapts the status engine from [Stanislav Khromov’s sidepulse-swift](https://github.com/khromov/sidepulse-swift/tree/c338fadecddc513bd7c076a87f2b427de075915a), based in part on [Peter Kuhar’s SidePulse](https://github.com/inteliwear/sidepulse). It runs without external hardware. The original [MIT notices](LICENSE) are included in the source and app bundle.
