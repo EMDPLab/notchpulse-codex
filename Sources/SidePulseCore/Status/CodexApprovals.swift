@@ -130,6 +130,8 @@ public struct CodexApprovalLog: Sendable {
         }
     }
 
+    public var databaseURL: URL? { newestDatabase().map { URL(fileURLWithPath: $0) } }
+
     private func newestDatabase() -> String? {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? []
         return names.filter { $0.hasPrefix("logs_") && $0.hasSuffix(".sqlite") }

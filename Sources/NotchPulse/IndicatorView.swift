@@ -30,6 +30,9 @@ final class IndicatorView: NSView {
     private let highlight = CALayer()
     private let backdrop = CALayer()
     private var lamps: [CALayer] = []
+    // Separate layers keep the soft reflected light behind all bars. Only opacity
+    // animates here, with no per-frame blur, screen capture or view redraw.
+    private var glows: [CAGradientLayer] = []
     private var grid = BarLayout(count: 1, pixels: 10)
     private var rendered: [Signal] = []
     private var animating = false
@@ -83,6 +86,18 @@ final class IndicatorView: NSView {
         backdrop.frame = geometry.background
         backdrop.borderWidth = 1 / scale
         backdrop.cornerRadius = min(4, geometry.background.height / 4)
+        for (glow, rect) in zip(glows, bars) {
+            let radius = min(16, 10 + min(rect.width, rect.height) * 0.75)
+            let center: CGFloat
+            switch notch?.side {
+            case .left: center = rect.minX + min(3, rect.width / 2)
+            case .right: center = rect.maxX - min(3, rect.width / 2)
+            default: center = rect.midX
+            }
+            glow.contentsScale = scale
+            glow.frame = CGRect(x: center - radius, y: rect.midY - radius,
+                                width: radius * 2, height: radius * 2)
+        }
         for (lamp, rect) in zip(lamps, bars) {
             lamp.contentsScale = scale
             lamp.frame = rect
@@ -123,8 +138,18 @@ final class IndicatorView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        while lamps.count > signals.count { lamps.removeLast().removeFromSuperlayer() }
+        while lamps.count > signals.count {
+            lamps.removeLast().removeFromSuperlayer()
+            glows.removeLast().removeFromSuperlayer()
+        }
         while lamps.count < signals.count {
+            let glow = CAGradientLayer()
+            glow.type = .radial
+            glow.startPoint = CGPoint(x: 0.5, y: 0.5)
+            glow.endPoint = CGPoint(x: 1, y: 1)
+            glow.locations = [0, 0.29, 0.65, 1]
+            layer?.insertSublayer(glow, above: backdrop)
+            glows.append(glow)
             let lamp = CALayer()
             layer?.addSublayer(lamp)
             lamps.append(lamp)
@@ -134,17 +159,21 @@ final class IndicatorView: NSView {
             if rendered.indices.contains(index), signal == rendered[index],
                animating == animate, rendered.count == signals.count { continue }
             let lamp = lamps[index]
-            paint(lamp, signal: signal, animate: animate)
+            paint(lamp, glow: glows[index], signal: signal, animate: animate)
         }
         rendered = signals
         animating = animate
     }
 
-    private func paint(_ lamp: CALayer, signal: Signal, animate: Bool) {
+    private func paint(_ lamp: CALayer, glow: CAGradientLayer, signal: Signal, animate: Bool) {
         lamp.removeAllAnimations()
+        glow.removeAllAnimations()
+        glow.opacity = 0
+        glow.isHidden = true
         lamp.backgroundColor = signal.color.cgColor
         guard animate else { return }
         let cycle: CAKeyframeAnimation
+        let pulse = CAKeyframeAnimation(keyPath: "opacity")
         switch signal {
         case .working:
             cycle = CAKeyframeAnimation(keyPath: "backgroundColor")
@@ -154,15 +183,26 @@ final class IndicatorView: NSView {
             cycle.keyTimes = [0, 0.5, 1]
             cycle.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: 2)
             cycle.duration = 1.75
+            pulse.values = [0.85, 0.09, 0.85]
         case .error:
             cycle = CAKeyframeAnimation(keyPath: "opacity")
             cycle.values = [1, 1, 0.2, 1, 1, 0.2, 1, 1]
             cycle.keyTimes = [0, 0.06, 0.12, 0.18, 0.25, 0.31, 0.37, 1]
             cycle.duration = 1.8
+            pulse.values = [0.57, 0.57, 0, 0.84, 0.84, 0, 0.74, 0.57]
         default: return
         }
-        cycle.repeatCount = .infinity
+        glow.isHidden = false
+        glow.colors = [1.0, 0.76, 0.22, 0.0].map { signal.color.withAlphaComponent($0).cgColor }
+        pulse.keyTimes = cycle.keyTimes
+        pulse.timingFunctions = cycle.timingFunctions
+        pulse.duration = cycle.duration
+        for animation in [cycle, pulse] {
+            animation.repeatCount = .infinity
+            animation.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 24, preferred: 20)
+        }
         lamp.add(cycle, forKey: "activity")
+        glow.add(pulse, forKey: "reflection")
     }
 }
 

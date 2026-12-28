@@ -1,7 +1,7 @@
 import AppKit
 import SidePulseCore
 
-func openCodexThread(_ url: URL) {
+func openCodexThread(_ url: URL, onSuccess: @escaping () -> Void) {
     let workspace = NSWorkspace.shared
     guard let app = workspace.urlForApplication(withBundleIdentifier: "com.openai.codex") else {
         _ = notice("Couldn’t open conversation", "Install the Codex desktop app to open this session.")
@@ -9,9 +9,13 @@ func openCodexThread(_ url: URL) {
     }
     let config = NSWorkspace.OpenConfiguration()
     config.activates = true
-    workspace.open([url], withApplicationAt: app, configuration: config) { _, error in
-        if let error {
-            DispatchQueue.main.async { _ = notice("Couldn’t open conversation", error.localizedDescription) }
+    workspace.open([url], withApplicationAt: app, configuration: config) { application, error in
+        DispatchQueue.main.async {
+            guard let application, !application.isTerminated, error == nil else {
+                _ = notice("Couldn’t open conversation", error?.localizedDescription ?? "Open Codex and try again.")
+                return
+            }
+            onSuccess()
         }
     }
 }

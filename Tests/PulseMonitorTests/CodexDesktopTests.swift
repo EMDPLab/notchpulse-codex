@@ -382,7 +382,7 @@ final class CodexDesktopTests: XCTestCase {
                        [URLQueryItem(name: "hostId", value: "remote-control:new")])
     }
 
-    func testTimerSeesRemoteWithoutWatcherOrManualRefresh() throws {
+    func testEventStreamSeesRemoteWithoutManualRefresh() throws {
         let started = expectation(description: "Started")
         let done = expectation(description: "Completed")
         try start(remoteID)
@@ -395,5 +395,142 @@ final class CodexDesktopTests: XCTestCase {
         wait(for: [started], timeout: 4)
         try emit("[electron-message-handler] [desktop-notifications] received turn-complete conversationId=\(remoteID) turnId=\(turn)", 1)
         wait(for: [done], timeout: 5)
+    }
+
+    private func physical(_ url: URL) -> URL {
+        ActivityStore.physicalRoot(url.deletingLastPathComponent()).appendingPathComponent(url.lastPathComponent)
+    }
+
+    func testSelectiveReadsAndDeadlineOnlyRefresh() throws {
+        let log = physical(self.log)
+        XCTAssertTrue(store.watches(log))
+        XCTAssertFalse(store.watches(physical(catalog).appendingPathExtension("unused")))
+        for suffix in ["", "-wal", "-journal"] {
+            XCTAssertTrue(store.watches(URL(fileURLWithPath: physical(catalog).path + suffix)))
+        }
+        for path in ["state_5.sqlite-wal", "thread_history_2.sqlite", ".codex-global-state.sqlite"] {
+            XCTAssertTrue(store.watches(physical(paths.codexDir.appendingPathComponent(path))))
+        }
+        for path in ["logs_2.sqlite-wal", "thread_history_1.sqlite-shm", "state_5.sqlite-shm", "memories_2.sqlite"] {
+            XCTAssertFalse(store.watches(physical(paths.codexDir.appendingPathComponent(path))))
+        }
+        _ = store.refresh(now: now)
+        XCTAssertNil(store.nextDeadline)
+        try start(remoteID)
+        XCTAssertEqual(store.refresh(changed: [], now: now).aggregate.mode, .idleReady)
+        XCTAssertEqual(store.refresh(changed: [physical(catalog)], now: now).aggregate.mode, .idleReady)
+        XCTAssertEqual(store.refresh(changed: [log], now: now).aggregate.mode, .working)
+        XCTAssertEqual(store.nextDeadline, now + 600)
+        try question(1)
+        XCTAssertEqual(store.refresh(changed: [], now: now + 601).aggregate.mode, .idleReady)
+        XCTAssertNil(store.nextDeadline)
+        XCTAssertEqual(store.refresh(changed: [log], now: now + 602).aggregate.mode, .waitingForInput)
+    }
+
+    func testRemoteGracePeriodUsesCachedEvidence() throws {
+        try catalogUpdate(2)
+        try start(remoteID)
+        XCTAssertEqual(store.refresh(now: now + 3).aggregate.mode, .working)
+        XCTAssertEqual(store.nextDeadline, now + 8)
+        try FileManager.default.removeItem(at: catalog)
+        try FileManager.default.removeItem(at: activityState)
+        XCTAssertEqual(store.refresh(changed: [], now: now + 7).aggregate.mode, .working)
+        XCTAssertEqual(store.refresh(changed: [], now: now + 8).aggregate.mode, .completed)
+        XCTAssertEqual(store.nextDeadline, now + 1202)
+        XCTAssertEqual(store.refresh(changed: [], now: now + 1203).aggregate.mode, .idleReady)
+        XCTAssertNil(store.nextDeadline)
+    }
+
+    func testCatalogEventCancelsPendingRemoteCompletion() throws {
+        try catalogUpdate(2)
+        try start(remoteID)
+        _ = store.refresh(now: now + 3)
+        try writeDB(catalog, "INSERT INTO active_chat_turns VALUES ('\(remoteID)')")
+        let wal = URL(fileURLWithPath: physical(catalog).path + "-wal")
+        XCTAssertEqual(store.refresh(changed: [wal], now: now + 4).aggregate.mode, .working)
+        XCTAssertEqual(store.nextDeadline, now + 600)
+        XCTAssertEqual(store.refresh(changed: [], now: now + 12).aggregate.mode, .working)
+        try writeDB(catalog, "DELETE FROM active_chat_turns")
+        XCTAssertEqual(store.refresh(changed: [wal], now: now + 13).aggregate.mode, .completed)
+    }
+
+    func testOpenWorkingAndWaitingUntilNextPhase() throws {
+        try start(remoteID)
+        let first = try XCTUnwrap(store.refresh(now: now).statuses.first)
+        store.didOpen(first)
+        XCTAssertEqual(store.refresh(changed: [], now: now).aggregate.mode, .idleReady)
+        try heartbeat(remoteID, 1)
+        XCTAssertEqual(store.refresh(changed: [physical(log)], now: now + 1).aggregate.mode, .idleReady)
+        try question(2)
+        let waiting = try XCTUnwrap(store.refresh(changed: [physical(log)], now: now + 2).statuses.first)
+        XCTAssertEqual(waiting.mode, .waitingForInput)
+        store.didOpen(waiting)
+        try heartbeat(remoteID, 3)
+        XCTAssertEqual(store.refresh(changed: [physical(log)], now: now + 3).aggregate.mode, .idleReady)
+        try reply(4)
+        XCTAssertEqual(store.refresh(changed: [physical(log)], now: now + 4).aggregate.mode, .working)
+        try emit("[desktop-notifications] received turn-complete conversationId=\(remoteID) turnId=\(turn)", 5)
+        let complete = try XCTUnwrap(store.refresh(changed: [physical(log)], now: now + 5).statuses.first)
+        XCTAssertEqual(complete.mode, .completed)
+        store.didOpen(complete)
+        XCTAssertEqual(store.refresh(changed: [], now: now + 6).aggregate.mode, .idleReady)
+        try start(remoteID, 7)
+        XCTAssertEqual(store.refresh(changed: [physical(log)], now: now + 7).aggregate.mode, .working)
+        store.didOpen(complete)
+        XCTAssertEqual(store.refresh(changed: [], now: now + 8).aggregate.mode, .working)
+    }
+
+    func testOpenOneCompletedSessionLeavesOtherSideAlone() throws {
+        let event = #"{"type":"event_msg","timestamp":"\#(TimeFormat.iso8601Millis(now))","payload":{"type":"task_complete"}}"#
+        try Data((event+"\n").utf8).write(to: session)
+        try emit("[desktop-notifications] received turn-complete conversationId=\(remoteID) turnId=\(turn)")
+        let snapshot = store.refresh(now: now)
+        let local = try XCTUnwrap(snapshot.statuses.first(where: { $0.sessionID == localID }))
+        let remote = try XCTUnwrap(snapshot.statuses.first(where: { $0.sessionID == remoteID }))
+        var left = DotBoard(), right = DotBoard()
+        func draw(_ snap: MonitorSnapshot) {
+            left.update(snap, requested: 3, pixels: 10, group: .local)
+            right.update(snap, requested: 3, pixels: 10, group: .remote)
+        }
+        draw(snapshot)
+        XCTAssertEqual(left.dots[0].signal, .done)
+        XCTAssertEqual(right.dots[0].signal, .done)
+        store.didOpen(local)
+        draw(store.refresh(changed: [], now: now + 1))
+        XCTAssertEqual(left.dots[0].signal, .idle)
+        XCTAssertEqual(right.dots[0].signal, .done)
+        store.didOpen(remote)
+        draw(store.refresh(changed: [], now: now + 2))
+        XCTAssertEqual(right.dots[0].signal, .idle)
+        XCTAssertNil(store.nextDeadline)
+    }
+
+    func testEventStreamTracksNewDesktopLogAndLateCatalog() throws {
+        let id = UUID().uuidString.lowercased()
+        let idle = expectation(description: "Idle")
+        let active = expectation(description: "Started")
+        let cleared = expectation(description: "Opened")
+        let result = expectation(description: "Finished")
+        var didStart = false
+        var row: AgentStatus?
+        let monitor = ActivityMonitor(paths: paths) { snap in
+            if snap.aggregate.mode == .working {
+                didStart = true
+                row = snap.statuses.first
+                active.fulfill()
+            } else if snap.aggregate.mode == .idleReady {
+                (didStart ? cleared : idle).fulfill()
+            } else if snap.aggregate.mode == .completed { result.fulfill() }
+        }
+        monitor.start()
+        defer { monitor.stop() }
+        wait(for: [idle], timeout: 3)
+        try start(id)
+        try writeDB(catalog, "INSERT INTO local_thread_catalog VALUES ('remote-control:one','\(id)','Test',0,NULL)")
+        wait(for: [active], timeout: 4)
+        monitor.didOpen(try XCTUnwrap(row))
+        wait(for: [cleared], timeout: 2)
+        try emit("[desktop-notifications] received turn-complete conversationId=\(id) turnId=\(turn)", 1)
+        wait(for: [result], timeout: 4)
     }
 }

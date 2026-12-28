@@ -153,8 +153,10 @@ final class CodexDesktop {
     private var remote = [String: DesktopThread]()
     private(set) var localThreads = [String: DesktopThread]()
     private var local = Set<String>()
-    private var lastCatalog = Date.distantPast
-    private var lastDirectories = Date.distantPast
+    private var known = [String: String]()
+    private var activeHosts: [String: String]?
+    private var inactiveUpdates = [String: Date]()
+    private var catalogIDs = Set<String>()
     private var localState: URL?
     private var history: URL?
     private var logURLs: [URL] = []
@@ -165,19 +167,68 @@ final class CodexDesktop {
     private let calendar = Calendar(identifier: .gregorian)
 
     init(paths: SidePulsePaths) {
-        home = paths.codexDir
+        home = ActivityStore.physicalRoot(paths.codexDir)
         sessions = ActivityStore.physicalRoot(home.appendingPathComponent("sessions"))
-        logs = paths.home.appendingPathComponent("Library/Logs/com.openai.codex")
+        logs = ActivityStore.physicalRoot(paths.home.appendingPathComponent("Library/Logs/com.openai.codex"))
     }
 
-    func refresh(now: Date, force: Bool) {
-        if force || abs(now.timeIntervalSince(lastDirectories)) >= 10 {
-            findSources(now: now)
-            lastDirectories = now
+    var roots: [URL] { [home, logs] }
+
+    var watchedFiles: Set<URL> {
+        var result = Set(cursors.keys)
+        let databases = [localState, history, home.appendingPathComponent("sqlite/codex.db"),
+                         home.appendingPathComponent(".codex-global-state.sqlite")]
+        for db in databases.compactMap({ $0 }) {
+            result.insert(db)
+            result.insert(URL(fileURLWithPath: db.path + "-wal"))
         }
-        readLocal(now: now)
+        return result
+    }
+
+    enum Source: Hashable {
+        case log(URL), state, history, catalog, activity, versions
+    }
+
+    // Ignore unrelated Codex files, including SQLite shared-memory lock traffic.
+    func source(for url: URL) -> Source? {
+        let name = url.lastPathComponent
+        if name.hasPrefix("codex-desktop-"), name.hasSuffix(".log"), url.path.hasPrefix(logs.path + "/") {
+            return .log(url)
+        }
+        let path = Self.databasePath(url.path)
+        if path == home.path + "/sqlite/codex.db" { return .catalog }
+        if path == home.path + "/.codex-global-state.sqlite" { return .activity }
+        guard path.hasSuffix(".sqlite"), url.deletingLastPathComponent().path == home.path else { return nil }
+        if name.hasPrefix("state_") { return path == localState?.path ? .state : .versions }
+        if name.hasPrefix("thread_history_") { return path == history?.path ? .history : .versions }
+        return nil
+    }
+
+    static func databasePath(_ path: String) -> String {
+        for suffix in ["-wal", "-journal"] where path.hasSuffix(suffix) {
+            return String(path.dropLast(suffix.count))
+        }
+        return path
+    }
+
+    /// nil is an explicit scan. A deadline passes an empty set and only ages cached events.
+    func refresh(now: Date, changed: Set<Source>?) {
+        let full = changed == nil
+        let changes = changed ?? []
+        if full { findSources(now: now) }
+        else if changes.contains(.versions) { findLocalDatabases() }
+        let updateState = full || changes.contains(.versions) || changes.contains(.state)
+        let oldKnown = known
+        if updateState { readState(now: now) }
+        if full || changes.contains(.versions) || changes.contains(.history) || oldKnown != known {
+            readHistory(now: now)
+        }
+        let changedLogs = changes.compactMap { if case .log(let url) = $0 { return url }; return nil }
+        if full || !changedLogs.isEmpty {
+            cursors = cursors.filter { now.timeIntervalSince($0.value.touched) < 3700 }
+        }
         var events: [DesktopEvent] = []
-        for url in logURLs {
+        for url in full ? logURLs : changedLogs {
             var cursor = cursors.removeValue(forKey: url) ?? LineTail()
             cursor.read(url: url, now: now, limit: 4 << 20) { line in
                 guard let event = DesktopEvent.parse(line), (-60...3600).contains(now.timeIntervalSince(event.time))
@@ -188,10 +239,25 @@ final class CodexDesktop {
         }
         let observed = Set(events.map(\.thread)).union(signals.keys).union(pending.keys)
             .union(localChanges.compactMap(\.sessionID))
-        if !observed.isEmpty && (force || abs(now.timeIntervalSince(lastCatalog)) >= 10 ||
-            events.contains(where: { remote[$0.thread] == nil && !local.contains($0.thread) })) {
-            readCatalog(observed: observed)
-            lastCatalog = now
+        if !observed.isEmpty && (full || !changes.isEmpty) {
+            let missing = !observed.isSubset(of: catalogIDs)
+            let catalogChanged = full || missing || changes.contains(.catalog)
+            let activityChanged = full || missing || changes.contains(.activity)
+            if activityChanged { activeHosts = activityMap() }
+            if catalogChanged {
+                readCatalog(observed: observed)
+                catalogIDs = observed
+                readCompletionEvidence(observed: observed)
+            }
+            if catalogChanged || activityChanged {
+                // An activity record can precede the catalog on a newly paired host.
+                for (id, host) in activeHosts ?? [:] where observed.contains(id) {
+                    if host == "local" { local.insert(id) }
+                    if DesktopThread.isRemoteHost(host), remote[id] == nil {
+                        remote[id] = DesktopThread(hostID: host, title: "")
+                    }
+                }
+            }
         }
         events.append(contentsOf: pending.values)
         pending.removeAll(keepingCapacity: true)
@@ -204,7 +270,7 @@ final class CodexDesktop {
             Self.accept(event, into: &signals)
         }
         signals = signals.filter { now.timeIntervalSince($0.value.time) <= 3600 }
-        reconcileRemoteCompletions(now: now)
+        settleRemoteCompletions(now: now)
         acknowledgements = acknowledgements.filter { signals[$0.key]?.time == $0.value }
         remoteStatuses = signals.values.compactMap { event in
             guard let thread = remote[event.thread], !local.contains(event.thread),
@@ -280,40 +346,50 @@ final class CodexDesktop {
         signals[event.thread] = event
     }
 
-    /// A foreground conversation may finish without a desktop notification. Only
-    /// infer completion when an updated catalog row and both activity sources agree.
-    private func reconcileRemoteCompletions(now: Date) {
-        let candidates = signals.filter { _, event in
-            [.start, .progress, .waiting].contains(event.kind) && now.timeIntervalSince(event.time) >= 6
-        }
+    // Capture both tables in one read. An unsupported schema, missing active list or
+    // failed query cannot prove that the host finished the turn.
+    private func readCompletionEvidence(observed: Set<String>) {
+        inactiveUpdates.removeAll(keepingCapacity: true)
+        let candidates = observed.filter { remote[$0] != nil && !local.contains($0) }
         guard !candidates.isEmpty else { return }
+        let ids = candidates.map { "'\($0)'" }.joined(separator: ",")
         let catalog = ReadOnlyDatabase(url: home.appendingPathComponent("sqlite/codex.db"))
-        // DesktopEvent.parse validates every thread ID as a UUID.
-        let ids = candidates.keys.map { "'\($0)'" }.joined(separator: ",")
-        var finished = [String: Date]()
-        let read = catalog.query("""
-            SELECT thread_id, source_updated_at FROM local_thread_catalog
-            WHERE thread_id IN (\(ids)) AND missing_candidate=0 AND host_id != 'local'
-              AND source_updated_at > source_recency_at AND source_recency_at > 0
+        let ok = catalog.query("""
+            SELECT t.thread_id, t.source_updated_at FROM local_thread_catalog t
+            WHERE t.thread_id IN (\(ids)) AND t.missing_candidate=0 AND t.host_id != 'local'
+              AND t.source_updated_at > t.source_recency_at AND t.source_recency_at > 0
+              AND NOT EXISTS (SELECT 1 FROM active_chat_turns a WHERE a.thread_id=t.thread_id)
             """) { row in
-            guard let id = ReadOnlyDatabase.text(row, 0)?.lowercased(), let event = candidates[id] else { return }
-            let stamp = Date(timeIntervalSince1970: sqlite3_column_double(row, 1))
-            // Allow the activity lists to catch up with the catalog. Never settle a
-            // newer turn using the timestamp of the previous one.
-            guard stamp >= event.time, now.timeIntervalSince(stamp) >= 6 else { return }
-            finished[id] = stamp
+            guard let id = ReadOnlyDatabase.text(row, 0)?.lowercased() else { return }
+            inactiveUpdates[id] = Date(timeIntervalSince1970: sqlite3_column_double(row, 1))
         }
-        guard read, !finished.isEmpty else { return }
-        guard catalog.query("SELECT thread_id FROM active_chat_turns", { row in
-            if let id = ReadOnlyDatabase.text(row, 0) { finished[id.lowercased()] = nil }
-        }), !finished.isEmpty, let activity = activityMap() else { return }
-        for (id, stamp) in finished where activity[id] == nil {
-            guard let event = candidates[id] else { continue }
+        if !ok { inactiveUpdates.removeAll() }
+    }
+
+    private func candidateTime(_ event: DesktopEvent) -> Date? {
+        guard [.start, .progress, .waiting].contains(event.kind),
+              let activeHosts, activeHosts[event.thread] == nil,
+              let stamp = inactiveUpdates[event.thread], stamp >= event.time else { return nil }
+        return stamp
+    }
+
+    private func settleRemoteCompletions(now: Date) {
+        for (id, event) in signals {
+            guard let stamp = candidateTime(event), now.timeIntervalSince(stamp) >= 6 else { continue }
             signals[id] = DesktopEvent(thread: id, turn: event.turn, time: stamp, kind: .done)
         }
     }
 
-    private func findSources(now: Date) {
+    var nextCompletionCheck: Date? {
+        signals.values.compactMap { candidateTime($0)?.addingTimeInterval(6) }.min()
+    }
+
+    func isNewTurn(_ row: AgentStatus, after time: Date) -> Bool {
+        guard let id = row.sessionID, let event = signals[id] else { return false }
+        return event.kind == .start && event.time > time
+    }
+
+    private func findLocalDatabases() {
         let fm = FileManager.default
         let names = (try? fm.contentsOfDirectory(atPath: home.path)) ?? []
         func latest(_ prefix: String) -> URL? {
@@ -325,6 +401,11 @@ final class CodexDesktop {
         }
         localState = latest("state_")
         history = latest("thread_history_")
+    }
+
+    private func findSources(now: Date) {
+        findLocalDatabases()
+        let fm = FileManager.default
         var directories = Set<URL>()
         for zone in [TimeZone.current, TimeZone.gmt] {
             var cal = calendar
@@ -367,10 +448,12 @@ final class CodexDesktop {
     private func readCatalog(observed: Set<String>) {
         var found = [String: DesktopThread]()
         var here = Set<String>()
+        // All observed IDs passed UUID validation at the desktop log or state reader.
+        let ids = observed.map { "'\($0)'" }.joined(separator: ",")
         ReadOnlyDatabase(url: home.appendingPathComponent("sqlite/codex.db")).query("""
             SELECT t.thread_id,h.host_kind,t.display_title,t.host_id
             FROM local_thread_catalog t JOIN local_thread_catalog_hosts h ON h.host_id=t.host_id
-            WHERE t.missing_candidate=0 AND h.host_kind IN ('local','remote-control','ssh','wsl')
+            WHERE t.thread_id IN (\(ids)) AND t.missing_candidate=0 AND h.host_kind IN ('local','remote-control','ssh','wsl')
             AND COALESCE(t.thread_source, 'user') != 'internal'
             """) { row in
             guard let id = ReadOnlyDatabase.text(row, 0)?.lowercased(), observed.contains(id),
@@ -381,13 +464,6 @@ final class CodexDesktop {
                 localThreads[id] = thread
             } else { found[id] = thread }
         }
-        // Fresh remote threads can appear in the activity map before the catalog synchronizes.
-        for (id, host) in activityMap() ?? [:] where observed.contains(id) {
-            if host == "local" { here.insert(id) }
-            if DesktopThread.isRemoteHost(host), found[id] == nil {
-                found[id] = DesktopThread(hostID: host, title: "")
-            }
-        }
         remote.merge(found) { _, new in new }
         local.formUnion(here)
         remote = remote.filter { observed.contains($0.key) }
@@ -395,12 +471,11 @@ final class CodexDesktop {
         local.formIntersection(observed)
     }
 
-    private func readLocal(now: Date) {
+    private func readState(now: Date) {
         recentPaths.removeAll(keepingCapacity: true)
-        localChanges.removeAll(keepingCapacity: true)
+        known.removeAll(keepingCapacity: true)
         guard let localState else { return }
         let cutoff = Int(now.timeIntervalSince1970) - 3700
-        var known = [String: String]()
         ReadOnlyDatabase(url: localState).query("""
             SELECT id,rollout_path,cwd FROM threads WHERE archived=0 AND updated_at >= \(cutoff)
             AND COALESCE(thread_source,'user')='user' ORDER BY updated_at DESC LIMIT 128
@@ -414,6 +489,10 @@ final class CodexDesktop {
                url.pathExtension == "jsonl" { recentPaths.insert(url) }
         }
         local.formUnion(known.keys)
+    }
+
+    private func readHistory(now: Date) {
+        localChanges.removeAll(keepingCapacity: true)
         guard let history, !known.isEmpty else { return }
         let ids = known.keys.map { "'\($0)'" }.joined(separator: ",")
         ReadOnlyDatabase(url: history).query("""

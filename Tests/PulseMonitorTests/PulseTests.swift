@@ -259,4 +259,81 @@ final class PulseTests: XCTestCase {
         try codexEvent("task_complete", 1)
         wait(for: [done], timeout: 3)
     }
+
+    func testTimeOnlyUpdateDoesNotReadSessionOrLoseQuietCompletion() throws {
+        try append(["type":"response_item", "payload":["type":"function_call_output","call_id":"a"]], to: codex)
+        XCTAssertEqual(store.refresh(now: now).aggregate.mode, .working)
+        XCTAssertEqual(store.nextDeadline, now + 120)
+        // Without a notification even the new interrupt must not enter a timer refresh.
+        try codexEvent("turn_aborted", 121)
+        XCTAssertEqual(store.refresh(changed: [], now: now + 121).aggregate.mode, .completed)
+        XCTAssertEqual(store.nextDeadline, now + 1200)
+        XCTAssertEqual(store.refresh(changed: [ActivityStore.physicalRoot(codex)], now: now + 122).aggregate.mode, .idleReady)
+        XCTAssertNil(store.nextDeadline)
+    }
+
+    func testOpenLocalWorkMutesProgressButKeepsNewQuestionAndResult() throws {
+        let id = UUID().uuidString.lowercased()
+        try append(["type": "session_meta", "payload": ["id": id]], to: codex)
+        try codexEvent("task_started", 0)
+        let started = try XCTUnwrap(store.refresh(now: now).statuses.first)
+        store.didOpen(started)
+        XCTAssertEqual(store.refresh(changed: [], now: now).aggregate.mode, .idleReady)
+        try append(["type":"response_item","payload":["type":"function_call","name":"exec","call_id":"x"]], to: codex, dt: 1)
+        XCTAssertEqual(store.refresh(now: now + 1).aggregate.mode, .idleReady)
+        try codexEvent("exec_approval_request", 2)
+        let waiting = try XCTUnwrap(store.refresh(now: now + 2).statuses.first)
+        XCTAssertEqual(waiting.mode, .waitingForInput)
+        store.didOpen(waiting)
+        XCTAssertEqual(store.refresh(changed: [], now: now + 3).aggregate.mode, .idleReady)
+        try codexEvent("task_complete", 4)
+        let done = try XCTUnwrap(store.refresh(now: now + 4).statuses.first)
+        XCTAssertEqual(done.mode, .completed)
+        store.didOpen(done)
+        XCTAssertEqual(store.refresh(changed: [], now: now + 5).aggregate.mode, .idleReady)
+        try codexEvent("task_started", 6)
+        XCTAssertEqual(store.refresh(now: now + 6).aggregate.mode, .working)
+    }
+
+    func testOpenFileReceivesWritesWhileWriterStaysOpenAndAfterReplacement() throws {
+        try codexEvent("task_started", 0)
+        let writer = try FileHandle(forWritingTo: codex)
+        defer { try? writer.close() }
+        try writer.seekToEnd()
+        let active = expectation(description: "Initial scan")
+        let done = expectation(description: "Completion while file is open")
+        let replacement = expectation(description: "Atomic replacement")
+        let monitor = ActivityMonitor(paths: paths) { snapshot in
+            switch snapshot.aggregate.mode {
+            case .working: active.fulfill()
+            case .completed: done.fulfill()
+            case .waitingForInput: replacement.fulfill()
+            default: break
+            }
+        }
+        monitor.start()
+        defer { monitor.stop() }
+        wait(for: [active], timeout: 3)
+        func line(_ type: String, _ offset: TimeInterval) -> Data {
+            let s = #"{"type":"event_msg","timestamp":"\#(TimeFormat.iso8601Millis(now + offset))","payload":{"type":"\#(type)"}}"#
+            return Data((s + "\n").utf8)
+        }
+        try writer.write(contentsOf: line("task_complete", 1))
+        wait(for: [done], timeout: 3)
+        try line("request_user_input", 2).write(to: codex, options: .atomic)
+        wait(for: [replacement], timeout: 3)
+    }
+
+    func testOneShotDeadlineExpiresWithoutAnotherWrite() throws {
+        try codexEvent("task_complete", Date().timeIntervalSince(now) - 1198)
+        let green = expectation(description: "Visible for remaining two seconds")
+        let idle = expectation(description: "Expired without a write")
+        let monitor = ActivityMonitor(paths: paths) { snapshot in
+            if snapshot.aggregate.mode == .completed { green.fulfill() }
+            if snapshot.aggregate.mode == .idleReady { idle.fulfill() }
+        }
+        monitor.start()
+        defer { monitor.stop() }
+        wait(for: [green, idle], timeout: 4, enforceOrder: true)
+    }
 }

@@ -518,9 +518,9 @@ struct StatusMetadata: Equatable {
 }
 
 public enum SnapshotBuilder {
-    static let completedVisible: TimeInterval = 1200
+    public static let completedVisible: TimeInterval = 1200
     /// A Working row from PostToolUse settles to Completed after this long.
-    static let postToolWorkingVisible: TimeInterval = 120
+    public static let postToolWorkingVisible: TimeInterval = 120
 
     public static func build(statuses: [AgentStatus], config: MonitorConfig, now: Date, sources: [SourceInfo]) -> MonitorSnapshot {
         var fresh: [AgentStatus] = []
@@ -551,7 +551,7 @@ public enum SnapshotBuilder {
                                statuses: fresh, staleStatuses: stale)
     }
 
-    static func settledMode(of status: AgentStatus, now: Date) -> AgentMode {
+    public static func settledMode(of status: AgentStatus, now: Date) -> AgentMode {
         let settled = status.mode == .working && status.eventName == "PostToolUse"
             && status.age(now: now) > postToolWorkingVisible
         return settled ? .completed : status.mode

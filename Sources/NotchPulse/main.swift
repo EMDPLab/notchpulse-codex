@@ -37,6 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         indicator.onClick = { [weak self] group in self?.showMenu(for: group) }
         hooks.onChange = { [weak self] in self?.monitor.rescan() }
+        NotificationCenter.default.addObserver(self, selector: #selector(powerChanged),
+                                               name: .NSProcessInfoPowerStateDidChange, object: nil)
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(sleep), name: NSWorkspace.screensDidSleepNotification, object: nil)
         center.addObserver(self, selector: #selector(wake), name: NSWorkspace.didWakeNotification, object: nil)
@@ -59,6 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let group { self.showMenu(for: group) }
         }
         return true
+    }
+
+    @objc private func powerChanged() {
+        DispatchQueue.main.async { [weak self] in self?.render() }
     }
 
     @objc private func sleep() { asleep = true; render() }
@@ -84,7 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let heading = group == .all ? "NotchPulse" : "NotchPulse · " + group.rawValue
             content[group] = Indicator.Content(signals: signals, detail: heading + "\n" + detail)
         }
-        let moving = !asleep && !defaults.bool(forKey: "static") && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let moving = !asleep && !defaults.bool(forKey: "static") &&
+            !ProcessInfo.processInfo.isLowPowerModeEnabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         indicator.show(content, pixels: pixels, direction: direction, animate: moving)
     }
 
@@ -107,12 +114,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard status.provider != "codex-remote", path.hasPrefix("/"), !path.hasPrefix("/Volumes/") else { return nil }
             return URL(fileURLWithPath: path, isDirectory: true)
         }
-        let item = menu.row(prefix + "\(provider)  ·  \(activity.rawValue)", icon: activity.icon) {
+        let item = menu.row(prefix + "\(provider)  ·  \(activity.rawValue)", icon: activity.icon) { [weak self] in
             if let folder, link == nil || NSEvent.modifierFlags.contains(.option),
                FileManager.default.fileExists(atPath: folder.path) {
                 NSWorkspace.shared.activateFileViewerSelecting([folder])
             } else if let link {
-                openCodexThread(link)
+                openCodexThread(link) { [weak self] in self?.monitor.didOpen(status) }
             } else {
                 _ = notice(provider, SessionRows.detail(for: status, now: Date()))
             }
@@ -120,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.subtitle = [SessionRows.shortened(name, limit: 32), age].filter { !$0.isEmpty }.joined(separator: "  ·  ")
         var detail = [name, status.cwd ?? "", SessionRows.detail(for: status, now: Date())]
         if link != nil {
-            detail.append("Click to open this conversation in Codex")
+            detail.append("Open in Codex and reset this light")
             if folder != nil { detail.append("Option-click to reveal the folder in Finder") }
         }
         item.toolTip = detail.filter { !$0.isEmpty }.joined(separator: "\n")

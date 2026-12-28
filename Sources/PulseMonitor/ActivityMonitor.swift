@@ -11,7 +11,10 @@ final class ActivityStore {
     private let claude: URL
     private let hookRoots: [URL]
     private var files: [URL: FileTail] = [:]
-    private var lastScan = Date.distantPast
+    private let approvalRoot: URL
+    private var opened = [String: (signal: Signal, time: Date)]()
+    private(set) var nextDeadline: Date?
+
     // FSEvents and directory enumeration report physical paths, including /private/var.
     static func physicalRoot(_ url: URL) -> URL {
         if let resolved = realpath(url.path, nil) {
@@ -25,13 +28,36 @@ final class ActivityStore {
     init(paths: SidePulsePaths) {
         desktop = CodexDesktop(paths: paths)
         approvalLog = .init(paths: paths)
+        approvalRoot = Self.physicalRoot(approvalLog.home)
         codex = Self.physicalRoot(paths.codexDir.appendingPathComponent("sessions"))
         claude = Self.physicalRoot(paths.claudeDir.appendingPathComponent("projects"))
         let upstream = paths.home.appendingPathComponent("Library/Application Support/SidePulse/logs", isDirectory: true)
         hookRoots = [paths.logsDir, upstream].map(Self.physicalRoot)
     }
 
-    var roots: [String] { ([codex, claude] + hookRoots).map(\.path) }
+    var roots: [String] {
+        Array(Set(([claude, approvalRoot] + desktop.roots + hookRoots).map(\.path)))
+    }
+
+    var watchedFiles: Set<URL> {
+        var desired = desktop.watchedFiles.union(files.keys)
+        if !engine.codexApprovals.isEmpty, let db = approvalLog.databaseURL {
+            let base = approvalRoot.appendingPathComponent(db.lastPathComponent)
+            desired.insert(base)
+            desired.insert(URL(fileURLWithPath: base.path + "-wal"))
+        }
+        return desired
+    }
+
+    private func isApprovalLog(_ url: URL) -> Bool {
+        url.lastPathComponent.hasPrefix("logs_") && url.deletingLastPathComponent().path == approvalRoot.path &&
+            CodexDesktop.databasePath(url.path).hasSuffix(".sqlite")
+    }
+
+    func watches(_ url: URL) -> Bool {
+        classify(url) != nil || desktop.source(for: url) != nil ||
+            (!engine.codexApprovals.isEmpty && isApprovalLog(url))
+    }
 
     func classify(_ url: URL) -> Input? {
         guard url.pathExtension == "jsonl" else { return nil }
@@ -74,18 +100,23 @@ final class ActivityStore {
 
     @discardableResult
     func refresh(changed: Set<URL>? = nil, now: Date = Date(), forceScan: Bool = false) -> MonitorSnapshot {
-        var targets = changed ?? Set(files.keys)
-        if forceScan || changed == nil {
-            desktop.refresh(now: now, force: forceScan)
-            targets.formUnion(desktop.recentPaths)
-        }
-        if forceScan || abs(now.timeIntervalSince(lastScan)) > 300 {
+        let full = changed == nil || forceScan
+        let changes = changed ?? []
+        let desktopSources = Set(changes.compactMap(desktop.source))
+        desktop.refresh(now: now, changed: full ? nil : desktopSources)
+        var targets = full ? Set(files.keys) : changes
+        if full {
             targets.formUnion(discover(now: now))
-            lastScan = now
+            targets.formUnion(desktop.recentPaths)
+        } else if desktopSources.contains(.state) || desktopSources.contains(.versions) {
+            targets.formUnion(desktop.recentPaths.filter { files[$0] == nil })
         }
-        var events = desktop.localChanges.filter { event in
-            guard let prior = engine.statuses[event.statusKey] else { return true }
-            return prior.updatedAt < event.loggedAt
+        var events = [HookEvent]()
+        if full || !desktopSources.isDisjoint(with: [.state, .history, .versions]) {
+            events = desktop.localChanges.filter { event in
+                guard let prior = engine.statuses[event.statusKey] else { return true }
+                return prior.updatedAt < event.loggedAt
+            }
         }
         for url in targets {
             guard let input = classify(url) else { continue }
@@ -97,10 +128,14 @@ final class ActivityStore {
             // Watcher batches may span multiple streams for the same session.
             if let prior = engine.statuses[event.statusKey], prior.updatedAt > event.loggedAt { continue }
             engine.ingest(event)
+            if event.eventName == "UserPromptSubmit" { opened[event.statusKey] = nil }
         }
-        for (approval, decision) in approvalLog.decisions(for: engine.codexApprovals) {
-            engine.resolve(approval, decision)
+        if full || !events.isEmpty || changes.contains(where: isApprovalLog) {
+            for (approval, decision) in approvalLog.decisions(for: engine.codexApprovals) {
+                engine.resolve(approval, decision)
+            }
         }
+        files = files.filter { now.timeIntervalSince($0.value.touched) < 3700 }
         engine.prune(now: now)
         // A running Codex turn may spend more than two minutes thinking after a tool returns.
         var local = engine.statuses
@@ -111,12 +146,47 @@ final class ActivityStore {
         }
         for turn in desktop.localChanges where turn.eventName == "UserPromptSubmit" {
             guard var row = local[turn.statusKey], row.eventName == "PostToolUse", row.mode == .working,
-                  row.updatedAt >= turn.loggedAt, row.age(now: now) > 120 else { continue }
+                  row.updatedAt >= turn.loggedAt, row.age(now: now) > SnapshotBuilder.postToolWorkingVisible else { continue }
             row.eventName = "TurnInProgress"
             local[turn.statusKey] = row
         }
-        return SnapshotBuilder.build(statuses: Array(local.values) + desktop.remoteStatuses,
-                                     config: engine.config, now: now, sources: [])
+        let rows = Array(local.values) + desktop.remoteStatuses
+        nextDeadline = desktop.nextCompletionCheck
+        func wake(at date: Date) {
+            if date >= now { nextDeadline = min(date, nextDeadline ?? date) }
+        }
+        // These thresholds change the display without any new file contents.
+        for row in rows where !row.acknowledged && row.mode != .idleReady {
+            if row.mode == .working && row.eventName == "PostToolUse" {
+                wake(at: row.updatedAt + SnapshotBuilder.postToolWorkingVisible)
+                wake(at: row.updatedAt + SnapshotBuilder.completedVisible)
+            } else if row.mode == .completed {
+                wake(at: row.updatedAt + SnapshotBuilder.completedVisible)
+            } else if row.provider == "codex-remote" && row.mode == .working {
+                wake(at: row.updatedAt + 600)
+            } else {
+                wake(at: row.updatedAt + engine.config.staleAfter)
+            }
+        }
+        // Opening a busy row only mutes that phase. A later question, result or
+        // new turn must still notify the user, even after a quiet tool return.
+        let visible = rows.filter { row in
+            guard let seen = opened[row.agentID] else { return true }
+            let current = Signal(mode: SnapshotBuilder.settledMode(of: row, now: now))
+            if current != seen.signal || desktop.isNewTurn(row, after: seen.time) {
+                opened[row.agentID] = nil
+                return true
+            }
+            return false
+        }
+        opened = opened.filter { now.timeIntervalSince($0.value.time) < engine.config.staleAfter }
+        return SnapshotBuilder.build(statuses: visible, config: engine.config, now: now, sources: [])
+    }
+
+    func didOpen(_ row: AgentStatus) {
+        guard row.codexThreadURL != nil else { return }
+        if row.mode == .completed { acknowledge([row]) }
+        else { opened[row.agentID] = (Signal(mode: row.mode), row.updatedAt) }
     }
 
     func acknowledge(_ statuses: [AgentStatus]) {
@@ -132,7 +202,11 @@ public final class ActivityMonitor {
     private let store: ActivityStore
     private var stream: FSEventStreamRef?
     private var timer: DispatchSourceTimer?
-    private var lastFallbackScan = Date.distantPast
+    private lazy var changes = ChangeWatch(queue: queue) { [weak self] urls in
+        self?.refreshOnQueue(changed: urls)
+    }
+    private var scheduled: Date?
+    private var running = false
     private var previous: MonitorSnapshot?
     private let update: (MonitorSnapshot) -> Void
 
@@ -147,11 +221,15 @@ public final class ActivityMonitor {
 
     public func start() {
         queue.async { [self] in
-            guard timer == nil else { return }
+            guard !running else { return }
+            running = true
             watch()
             let clock = DispatchSource.makeTimerSource(queue: queue)
-            clock.schedule(deadline: .now() + 2, repeating: 2, leeway: .milliseconds(150))
-            clock.setEventHandler { [weak self] in self?.refreshOnQueue() }
+            clock.setEventHandler { [weak self] in
+                guard let self, self.running else { return }
+                self.scheduled = nil
+                self.refreshOnQueue()
+            }
             timer = clock
             clock.resume()
             refreshOnQueue(force: true)
@@ -159,7 +237,11 @@ public final class ActivityMonitor {
     }
 
     public func rescan() {
-        queue.async { [self] in refreshOnQueue(force: true) }
+        queue.async { [self] in
+            guard running else { return }
+            if stream == nil { watch() }
+            refreshOnQueue(force: true)
+        }
     }
 
     public func acknowledge(_ statuses: [AgentStatus]) {
@@ -169,8 +251,24 @@ public final class ActivityMonitor {
         }
     }
 
+    public func didOpen(_ row: AgentStatus) {
+        queue.async { [self] in
+            // The menu can outlive its snapshot. Do not dismiss a newer turn.
+            guard running, let previous,
+                  (previous.statuses + previous.staleStatuses).contains(where: {
+                      $0.agentID == row.agentID && $0.updatedAt == row.updatedAt && $0.mode == row.mode
+                  }) else { return }
+            store.didOpen(row)
+            refreshOnQueue()
+        }
+    }
+
     public func stop() {
         queue.sync {
+            running = false
+            changes.stop()
+            scheduled = nil
+            previous = nil
             timer?.cancel()
             timer = nil
             if let stream {
@@ -182,10 +280,23 @@ public final class ActivityMonitor {
         }
     }
 
-    private func refreshOnQueue(changed: Set<URL>? = nil, force: Bool = false) {
-        let fallback = stream == nil && abs(lastFallbackScan.timeIntervalSinceNow) >= 15
-        if fallback { lastFallbackScan = Date() }
-        let result = store.refresh(changed: changed, forceScan: force || fallback)
+    private func refreshOnQueue(changed: Set<URL> = [], force: Bool = false) {
+        guard running else { return }
+        let result = store.refresh(changed: changed, forceScan: force)
+        if force || !changed.isEmpty {
+            changes.sync(store.watchedFiles, changed: changed, full: force)
+        }
+        if scheduled != store.nextDeadline {
+            scheduled = store.nextDeadline
+            if let date = scheduled {
+                // A one-shot timer, just past the strict age boundary. Its handler
+                // only reevaluates the snapshot in memory and never scans files.
+                timer?.schedule(deadline: .now() + max(0.05, date.timeIntervalSinceNow + 0.05),
+                                leeway: .milliseconds(100))
+            } else {
+                timer?.schedule(deadline: .distantFuture)
+            }
+        }
         // A completed row can expire while another agent keeps it in the stale list.
         let expired = previous.map { last in
             result.staleStatuses.contains {
@@ -201,7 +312,7 @@ public final class ActivityMonitor {
     private func watch() {
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                            retain: nil, release: nil, copyDescription: nil)
-        let flags = kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer
+        let flags = kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents
         guard let watcher = FSEventStreamCreate(nil, { _, info, count, raw, flags, _ in
             guard let info else { return }
             let monitor = Unmanaged<ActivityMonitor>.fromOpaque(info).takeUnretainedValue()
@@ -210,13 +321,14 @@ public final class ActivityMonitor {
             var dropped = false
             for i in 0..<count {
                 if flags[i] & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 { dropped = true }
-                guard i < names.count, names[i].hasSuffix(".jsonl") else { continue }
+                guard i < names.count else { continue }
                 let url = URL(fileURLWithPath: names[i])
-                if monitor.store.classify(url) != nil { targets.insert(url) }
+                if monitor.store.watches(url) { targets.insert(url) }
             }
-            if dropped || !targets.isEmpty { monitor.refreshOnQueue(changed: targets, force: dropped) }
+            if dropped { monitor.refreshOnQueue(force: true) }
+            else { monitor.changes.enqueue(targets) }
         }, &context, store.roots as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-        0.20, FSEventStreamCreateFlags(flags)) else { return }
+        0.30, FSEventStreamCreateFlags(flags)) else { return }
         FSEventStreamSetDispatchQueue(watcher, queue)
         if FSEventStreamStart(watcher) { stream = watcher }
         else {

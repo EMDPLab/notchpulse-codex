@@ -12,21 +12,21 @@ Three lights stack vertically on each side by default. On a 2× Retina display, 
 
 Read each column from top to bottom, starting on the left. Choose **Bars → Horizontal** to read left to right across rows, or **Bars → Vertical** to return to the compact layout. The app remembers your choice. Hover over the bars to see the numbered sessions. The numbers match the bar positions.
 
-**Click a bar group, then choose a green Done row to open that conversation in Codex.** This works for running and waiting Codex sessions too. Remote rows open on their original host. The menu shows the conversation title when available. Opening a row leaves its completed light in place until you use **Clear Completed** or it expires. Option-click a local Codex row to reveal its working folder in Finder. Other providers keep their folder or session details action.
+**Click a bar group, then choose a green Done row to open that conversation in Codex.** This works for running and waiting Codex sessions too. Remote rows open on their original host. The menu shows the conversation title when available. After macOS accepts a Codex link, the selected light resets. A new status or turn can relight it. A failed launch leaves the light alone. Option-click a local Codex row to reveal its working folder in Finder. Other providers keep their folder or session details action.
 
 **Bars → Automatic** adds a second column when a fourth session appears on that side at the default size. Each side has its own capacity and position history. With larger bars or a shorter menu bar, the app fits as many as it can vertically before adding columns. You can also select 1 combined bar or a fixed group of 2, 3, 4 or 6 bars. The 20-pixel setting supports up to 4 bars. If the sessions outnumber the bars, the last bar combines the remaining sessions. Open that row in the menu for individual details.
 
-Each session keeps its position as its status changes while there is space. A session’s subagents share its bar. Completed sessions stay green even when another session is busy. **Clear Completed** frees those positions. Unused bars are bright blue. **Launch at Login** is optional.
+Each session keeps its position as its status changes while there is space. A session’s subagents share its bar. Unopened results stay green even when another session is busy. **Clear Completed** frees those positions. Unused bars are bright blue. **Launch at Login** is optional.
 
 | Signal | Meaning |
 | --- | --- |
 | Blue | Idle |
 | Cycling amber | Working or running a tool |
-| Green | Done, until cleared or 20 minutes have elapsed |
+| Green | Done, until opened, cleared or 20 minutes have elapsed |
 | Steady red | Input or permission needed |
 | Double red blink | Blocked or failed |
 
-Within a shared bar, errors take priority over requests for input, followed by work in progress and completed sessions. **Preview Signals → Multiple Sessions** shows a color sample for three seconds. Reduce Motion turns off the animations. The menu always provides a text label.
+Within a shared bar, errors take priority over requests for input, followed by work in progress and completed sessions. **Preview Signals → Multiple Sessions** shows a color sample for three seconds. The ambient glow follows the working pulse and error blink. Low Power Mode, Reduce Motion and turning off **Indicator → Animate** disable the animations. The menu always provides a text label.
 
 **Indicator** offers bar thicknesses of 10, 14 and 20 physical pixels. The bars turn upright in horizontal mode and adjust to fit shorter menu bars. Choose **Indicator → Local Left · Remote Right** for the default split layout. The two groups share a black background. Each retains at least 22 points of clickable width beside the camera across the full height of the menu bar. The middle of the camera area ignores clicks. It uses no Accessibility or Screen Recording permission. On Macs without a notch, the two groups sit side by side in a single menu bar item. To combine all sessions again, choose **Left of Notch**, **Right of Notch** or **Standard Menu Bar**. Reopening the running app opens its menu.
 
@@ -38,7 +38,7 @@ Codex and Claude Code work immediately when they write local session events. Not
 
 A remote question or approval notification turns its light steady red. Background progress leaves the light red. A successful message sent into that same turn (`turn/steer`) counts as a reply and restores amber. A new turn, completion, failure or interruption also clears the pending question. If Codex Desktop omits the notification, the app cannot detect the question.
 
-NotchPulse checks recent Codex activity every two seconds, including resumed local turns. New log files or a newly synced remote host can take about ten seconds to appear. **Refresh Sessions** requests a fresh scan. Remote completion notifications turn the bar green. When the notification is missing, NotchPulse also checks the synced thread update and two desktop activity lists. A newer update and absence from both lists for the end check let the app infer completion after a six-second grace period. If there is insufficient evidence, the working bar expires after ten minutes of silence. Long silent tasks can therefore disappear until the next event.
+After the initial scan, NotchPulse watches for changed sessions, desktop logs and databases. It groups writes that arrive within 350 ms. Expiry uses cached timestamps. **Refresh Sessions** requests a fresh scan. Remote completion notifications turn the bar green. When the notification is missing, NotchPulse also checks the synced thread update and two desktop activity lists. A newer update and absence from both lists for the end check let the app infer completion after a six-second grace period. If there is insufficient evidence, the working bar expires after ten minutes of silence. Long silent tasks can therefore disappear until the next event.
 
 Some agent versions omit permission dialogs, interruptions or errors from session files. For more complete event coverage, choose **Agent Hooks** and select the relevant agent. OpenCode 2 and Antigravity require hooks. New Codex hooks need approval in Codex via `/hooks`. An agent may need a new session before its settings take effect.
 

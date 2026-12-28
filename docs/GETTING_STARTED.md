@@ -41,7 +41,7 @@ The side follows **where the work runs**. If you use a phone to control a task t
 
 3. Watch the **left** side. An available slot pulses amber, then turns green when the answer arrives. A short task can go straight to green. If you see blue after a few seconds, click the left side and choose **Refresh Sessions**.
 4. Click the left group and select the row marked **Done**. Check its subtitle for the conversation title or project. The desktop app opens that Codex thread. Running and waiting rows also work. The desktop app must have access to the same thread to open it.
-5. Open the menu again and choose **Clear Completed** to free the green slots on that side. Opening the conversation alone leaves the light green for up to 20 minutes.
+5. When macOS opens the link, that slot returns to blue unless another session needs it. Unopened results stay green for up to 20 minutes. Use **Clear Completed** to dismiss all remaining results on that side.
 
 If this works and you only use local tasks, you're ready. **Launch at Login** is optional.
 
@@ -71,9 +71,9 @@ The connection belongs to the desktop app. If **Control other devices** is missi
 <a id="verify"></a>
 ### Test the right side
 
-1. Start the same read-only request in the **remote project** from the viewing Mac. Keep the connection open. A new host can take about ten seconds to appear.
-2. Check the right group for an amber bar and a **Codex Remote** row. If the task asks for approval or input, the bar can turn steady red. Open the row, review the request and answer in Codex. The bar returns to amber when work resumes.
-3. After completion, click the **right** group and select the green **Done** row. Confirm the conversation title and remote computer in Codex. **Clear Completed** here leaves the left side alone.
+1. Start the same read-only request in the **remote project** from the viewing Mac. Keep the connection open. A new host appears once the desktop app reports its activity and identity.
+2. Check the right group for an amber bar and a **Codex Remote** row. If the task asks for approval or input, the bar can turn steady red. Open the row, review the request and answer in Codex. Opening the row frees its slot. When work resumes, the session appears in amber again.
+3. After completion, click the **right** group and select the green **Done** row. Confirm the conversation title and remote computer in Codex. Only the selected light resets. **Clear Completed** here leaves the left side alone.
 
 NotchPulse only sees remote events delivered to this Mac. It cannot list every job running in the cloud or on a disconnected host. It does not store your remote credentials.
 
