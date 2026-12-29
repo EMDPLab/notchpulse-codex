@@ -9,6 +9,8 @@ public enum Signal: String, CaseIterable {
     case waiting = "Waiting for input"
     case error = "Blocked or failed"
 
+    public var isRedAlert: Bool { self == .waiting || self == .error }
+
     public init(mode: AgentMode) {
         switch mode {
         case .idleReady, .unknown: self = .idle
@@ -51,6 +53,47 @@ public enum Placement: String, CaseIterable {
 public struct NotchOutline {
     public let frame: CGRect
     public let path: CGPath
+    private let rim: CGPath
+
+    // Leave space for the feather below and beside the camera, never above the display.
+    private static let spread: CGFloat = 16
+    public var haloFrame: CGRect {
+        CGRect(x: frame.minX - Self.spread, y: frame.minY - Self.spread,
+               width: frame.width + 2 * Self.spread, height: frame.height + Self.spread)
+    }
+
+    /// Rasterized once per outline, at the display's backing scale. Stroke the open edge
+    /// so the camera stays dark and no horizontal stripe crosses the top of the screen.
+    public func redHalo(scale: CGFloat) -> CGImage? {
+        guard scale.isFinite, scale > 0, scale <= 8,
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: Int(ceil(haloFrame.width * scale)),
+                                      height: Int(ceil(haloFrame.height * scale)),
+                                      bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: Self.spread, y: Self.spread)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        // Broad crimson spill, then a narrow, brighter red core. The color bars sit above it.
+        for radius in stride(from: Self.spread, through: 1, by: -0.5) {
+            let falloff = 1 - radius / Self.spread
+            context.setStrokeColor(red: 1, green: 0.025, blue: 0.09, alpha: 0.20 * falloff * falloff)
+            context.setLineWidth(2 * radius)
+            context.addPath(rim)
+            context.strokePath()
+        }
+        context.setStrokeColor(red: 1, green: 0.15, blue: 0.20, alpha: 0.96)
+        context.setLineWidth(3)
+        context.addPath(rim)
+        context.strokePath()
+        context.setStrokeColor(red: 1, green: 0.56, blue: 0.51, alpha: 0.82)
+        context.setLineWidth(1)
+        context.addPath(rim)
+        context.strokePath()
+        return context.makeImage()
+    }
 
     public init?(left: CGRect?, right: CGRect?, button: CGRect) {
         guard let left, let right, left.maxX < right.minX,
@@ -88,8 +131,11 @@ public struct NotchOutline {
         outline.addCurve(to: CGPoint(x: l, y: radius), control1: CGPoint(x: l + inset, y: 0),
                          control2: CGPoint(x: l, y: inset))
         outline.addArc(tangent1End: CGPoint(x: l, y: top), tangent2End: CGPoint(x: 0, y: top), radius: shoulder)
-        outline.closeSubpath()
-        path = outline
+        rim = outline
+        let closed = CGMutablePath()
+        closed.addPath(outline)
+        closed.closeSubpath()
+        path = closed
     }
 }
 

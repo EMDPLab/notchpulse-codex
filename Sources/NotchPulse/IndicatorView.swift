@@ -215,6 +215,8 @@ final class Indicator {
     private var panels: [SessionGroup: NSPanel] = [:]
     private var views: [SessionGroup: IndicatorView] = [:]
     private var backingPanel: NSPanel?
+    private var backingOutline: NotchOutline?
+    private var halo: CALayer?
     private var item: NSStatusItem?
     private var placement = Placement.split
     private var grids: [SessionGroup: BarLayout] = [:]
@@ -237,17 +239,28 @@ final class Indicator {
 
     private func updateBacking(on screen: NSScreen) {
         let outlines = placement.groups.compactMap { views[$0]?.notch?.outline }
-        guard let outline = NotchOutline(combining: outlines), backingPanel?.frame != outline.frame else { return }
-        // The black shape covers the camera. Only the two small end panels take clicks.
-        let backing = backingPanel ?? makePanel(outline.frame, on: screen)
+        guard let outline = NotchOutline(combining: outlines),
+              backingOutline?.frame != outline.frame || halo?.contentsScale != screen.backingScaleFactor else { return }
+        // The extra area below the menu bar is entirely click-through.
+        let frame = outline.haloFrame
+        let backing = backingPanel ?? makePanel(frame, on: screen)
         backing.ignoresMouseEvents = true
         backing.backgroundColor = .clear
-        backing.setFrame(outline.frame, display: false)
+        backing.setFrame(frame, display: false)
         let shape = CAShapeLayer()
         shape.contentsScale = screen.backingScaleFactor
-        shape.path = outline.path
+        var offset = CGAffineTransform(translationX: outline.frame.minX - frame.minX,
+                                       y: outline.frame.minY - frame.minY)
+        shape.path = outline.path.copy(using: &offset)
         shape.fillColor = NSColor.black.cgColor
-        let surface = NSView(frame: NSRect(origin: .zero, size: outline.frame.size))
+        let surface = NSView(frame: NSRect(origin: .zero, size: frame.size))
+        let light = CALayer()
+        light.frame = surface.bounds
+        light.contentsScale = screen.backingScaleFactor
+        light.isHidden = true
+        shape.addSublayer(light)
+        backingOutline = outline
+        halo = light
         surface.layer = shape
         surface.wantsLayer = true
         backing.contentView = surface
@@ -256,10 +269,39 @@ final class Indicator {
         for panel in panels.values { panel.orderFrontRegardless() }
     }
 
+    private func showRedAlert(_ visible: Bool, animate: Bool) {
+        guard let halo, let backingOutline else { return }
+        let pulse = visible && animate
+        guard halo.isHidden == visible || (halo.animation(forKey: "breathe") != nil) != pulse else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        halo.removeAnimation(forKey: "breathe")
+        halo.isHidden = !visible
+        guard visible else { return }
+        if halo.contents == nil {
+            halo.contents = backingOutline.redHalo(scale: halo.contentsScale)
+        }
+        halo.opacity = 0.9
+        guard pulse else { return }
+        // Keep a visible rim even in the dim phase. Only the error bar double-blinks.
+        let breathe = CABasicAnimation(keyPath: "opacity")
+        breathe.fromValue = 1.0
+        breathe.toValue = 0.48
+        breathe.duration = 1.15
+        breathe.autoreverses = true
+        breathe.repeatCount = .infinity
+        breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        breathe.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 24, preferred: 20)
+        halo.add(breathe, forKey: "breathe")
+    }
+
     func position(_ placement: Placement) {
         self.placement = placement
         backingPanel?.orderOut(nil)
         backingPanel = nil
+        backingOutline = nil
+        halo = nil
         for panel in panels.values { panel.orderOut(nil) }
         for view in views.values { view.removeFromSuperview() }
         views.removeAll()
@@ -330,6 +372,8 @@ final class Indicator {
             }
         }
         grids = next
+        let alert = content.values.contains { $0.signals.contains(where: \.isRedAlert) }
+        showRedAlert(alert, animate: animate)
         for (group, display) in content {
             guard let grid = grids[group] else { continue }
             views[group]?.show(display.signals, grid: grid, animate: animate, detail: display.detail)
