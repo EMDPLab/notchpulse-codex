@@ -2,8 +2,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 BUILD_DIR="${NOTCHPULSE_BUILD_DIR:-$PWD/.build}"
-swift build -c release --scratch-path "$BUILD_DIR" --force-resolved-versions
-BIN="$(swift build -c release --scratch-path "$BUILD_DIR" --show-bin-path)"
+options=(-c release --scratch-path "$BUILD_DIR" --force-resolved-versions)
+if [[ -n "${NOTCHPULSE_ARCH:-}" ]]; then
+    options+=(--arch "$NOTCHPULSE_ARCH")
+fi
+swift build "${options[@]}"
+BIN="$(swift build "${options[@]}" --show-bin-path)"
 OUT="$BUILD_DIR/NotchPulse.app"
 STAGE=$(mktemp -d "$BUILD_DIR/pulse.XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT

@@ -9,7 +9,7 @@
 
 The packaged app uses [Sparkle](https://sparkle-project.org/documentation/customization/) to check the latest GitHub release for a signed appcast. The app requires a matching bundle identifier, verifies the feed and verifies the archive before extraction. Signing uses EdDSA independently of macOS code signing. The system profile option is off. Sparkle runs only in the GUI app. Session monitoring, the hook helper and `--status` work offline.
 
-A push to `main` triggers [the release workflow](../.github/workflows/release.yml). It runs tests on Apple silicon, packages the app and checks signatures against the public key in Info.plist. Only the current main commit can publish. The workflow run number advances the patch version and build number starting at 1.7.0 (16). Preserve this sequence when renaming or replacing the workflow. Keep the signed `appcast.xml` and the matching ZIP in every latest release.
+A push to `main` triggers [the release workflow](../.github/workflows/release.yml). It runs tests on the host Mac, cross-compiles the Apple silicon app and helper, checks their architecture and verifies signatures against the public key in Info.plist. Only the current main commit can publish. The workflow run number advances the patch version and build number starting at 1.7.0 (16). Preserve this sequence when renaming or replacing the workflow. Keep the signed `appcast.xml` and the matching ZIP in every latest release.
 
 The dedicated Sparkle signing key is in the repository secret `NOTCHPULSE_ED_KEY`. Only the signing step receives it. Restrict write access to trusted maintainers and review workflow changes before merging. Keep a separate backup in Keychain. Changing the public key directly will strand installed clients.
 

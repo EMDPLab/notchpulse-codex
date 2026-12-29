@@ -14,19 +14,21 @@ concurrency:
 jobs:
   release:
     if: github.repository == 'EMDPLab/notchpulse-codex'
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Test on Apple silicon
+      - name: Test on the host Mac
         run: |
-          test "$(uname -m)" = arm64
           swift test --force-resolved-versions
+          swift run --force-resolved-versions NotchPulse --status
 
-      - name: Build and check the distribution
+      - name: Cross-compile and check the Apple silicon distribution
+        env:
+          NOTCHPULSE_ARCH: arm64
         run: |
           # Each main push advances both versions. Re-running a job keeps its number.
           version="1.7.$((GITHUB_RUN_NUMBER - 1))"
@@ -39,7 +41,8 @@ jobs:
           (cd dist && shasum -a 256 "$zip" > SHA256SUMS.txt)
           ditto -x -k "dist/$zip" "$RUNNER_TEMP/check"
           codesign --verify --deep --strict "$RUNNER_TEMP/check/NotchPulse.app"
-          "$RUNNER_TEMP/check/NotchPulse.app/Contents/MacOS/NotchPulse" --status
+          lipo -verify_arch arm64 "$RUNNER_TEMP/check/NotchPulse.app/Contents/MacOS/NotchPulse"
+          lipo -verify_arch arm64 "$RUNNER_TEMP/check/NotchPulse.app/Contents/Helpers/sidepulse"
 
       - name: Sign update archive and feed
         env:
