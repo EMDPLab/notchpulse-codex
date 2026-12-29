@@ -41,8 +41,8 @@ jobs:
           (cd dist && shasum -a 256 "$zip" > SHA256SUMS.txt)
           ditto -x -k "dist/$zip" "$RUNNER_TEMP/check"
           codesign --verify --deep --strict "$RUNNER_TEMP/check/NotchPulse.app"
-          lipo -verify_arch arm64 "$RUNNER_TEMP/check/NotchPulse.app/Contents/MacOS/NotchPulse"
-          lipo -verify_arch arm64 "$RUNNER_TEMP/check/NotchPulse.app/Contents/Helpers/sidepulse"
+          lipo "$RUNNER_TEMP/check/NotchPulse.app/Contents/MacOS/NotchPulse" -verify_arch arm64
+          lipo "$RUNNER_TEMP/check/NotchPulse.app/Contents/Helpers/sidepulse" -verify_arch arm64
 
       - name: Sign update archive and feed
         env:
