@@ -63,6 +63,13 @@ public enum HookCLIPath {
         URL(fileURLWithPath: path).lastPathComponent == "sidepulse"
     }
 
+    /// A previous app location may link to the installed bundle after a move.
+    /// Keep the original safeguard against managing multiple installations.
+    public static func matchesInstallation(_ configured: [String], helper: String) -> Bool {
+        guard configured.count == 1, let path = configured.first else { return false }
+        return path == helper || sameFile(path, helper)
+    }
+
     public static func sameFile(_ lhs: String, _ rhs: String) -> Bool {
         var left = stat(), right = stat()
         guard stat(lhs, &left) == 0, stat(rhs, &right) == 0 else { return false }

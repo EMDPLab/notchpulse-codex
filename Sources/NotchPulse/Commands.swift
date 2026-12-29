@@ -66,7 +66,7 @@ final class HookMenu: NSObject, NSMenuDelegate {
         menu.addItem(.sectionHeader(title: "Optional event hooks"))
         for provider in [HookProvider.codex, .claude, .opencode, .antigravity] {
             let info = HookDoctor.inspect(paths: paths, provider: provider)
-            let mine = info.hookCLIPaths == [helper]
+            let mine = HookCLIPath.matchesInstallation(info.hookCLIPaths, helper: helper)
             let existing = !info.installedEvents.isEmpty && !mine
             let mode = provider == .codex || provider == .claude ? "Local sessions" : "Requires hooks"
             let item = menu.row(provider.label + "…", checked: mine) { [weak self] in
@@ -84,7 +84,7 @@ final class HookMenu: NSObject, NSMenuDelegate {
             _ = notice("Hook helper unavailable", "Move the complete NotchPulse app to Applications and reopen it.")
             return
         }
-        guard installed ? info.hookCLIPaths == [helper] : info.installedEvents.isEmpty && info.hookCLIPaths.isEmpty else {
+        guard installed ? HookCLIPath.matchesInstallation(info.hookCLIPaths, helper: helper) : info.installedEvents.isEmpty && info.hookCLIPaths.isEmpty else {
             _ = notice("Existing hooks detected", "No settings were changed. NotchPulse can read existing SidePulse event logs.")
             return
         }
