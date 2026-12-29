@@ -51,12 +51,14 @@
 
 배포 앱에는 임시 서명만 적용했습니다. Apple 공증을 받지 않아 macOS가 첫 실행을 차단할 수 있습니다. 아래 명령으로 직접 빌드할 수도 있습니다. 릴리스에는 파일 확인용 SHA-256 체크섬을 함께 제공합니다.
 
+**1.6.1 이하에서 올린다면** NotchPulse를 종료하고 기존 위치에 앱을 한 번만 교체하세요. 1.7.0부터는 실행 중 약 한 시간마다 GitHub를 확인합니다. 새 버전이 있으면 업데이트 목록과 ZIP의 서명을 검증한 뒤 표시 앱만 재시작합니다. **Updates → Check for Updates…**로 바로 확인하거나 **Updates → Automatically Update**를 꺼서 자동 확인을 중지할 수 있습니다.
+
 ## 감지 범위와 개인정보
 
 - **로컬**에서는 Codex와 Claude Code가 남긴 세션 파일을 읽습니다. 대화로 바로 이동하는 기능은 Codex에서 지원합니다. OpenCode 2와 Antigravity는 별도로 훅을 설정해야 합니다.
 - **원격**에서는 Codex 데스크톱 앱이 이 Mac으로 전달한 이벤트와 호스트 목록을 사용합니다. 원격 컴퓨터에 별도 프로그램을 설치할 필요가 없습니다. Codex 연결을 유지해야 하며, 대화를 열 때는 원래 호스트를 지정합니다.
 - **감지 한계**가 있습니다. Codex 이벤트가 누락되면 상태 전환이 늦거나 표시되지 않을 수 있습니다. 원격 작업 신호가 10분간 없으면 작업 중 표시가 사라집니다. Codex 업데이트에 따라 동작이 달라질 수 있습니다.
-- **NotchPulse 자체는 네트워크 요청을 보내지 않습니다.** 대화 제목과 폴더 경로 등은 이 Mac에서 읽습니다. 선택적으로 훅을 설치하면 일부 상태 정보를 로컬에 기록합니다. [훅 설정과 제거 방법](docs/GETTING_STARTED.ko.md#agents)을 참고하세요.
+- **개인정보** · 업데이트 확인과 다운로드에만 GitHub를 사용합니다. 세션 정보, 대화 제목과 폴더 경로는 이 Mac에만 남습니다. 선택적으로 훅을 설치하면 일부 상태 정보를 로컬에 기록합니다. [훅 설정과 제거 방법](docs/GETTING_STARTED.ko.md#agents)을 참고하세요.
 
 ## 직접 빌드하기
 
@@ -69,6 +71,8 @@ swift test
 scripts/build-app.sh
 open .build/NotchPulse.app
 ```
+
+빌드할 때 Swift Package Manager가 업데이트용 [Sparkle](https://sparkle-project.org/)을 받습니다. 직접 수정한 앱을 계속 쓰려면 자동 업데이트를 끄세요.
 
 표시가 실제 상태와 다르면 [이슈](https://github.com/EMDPLab/notchpulse-codex/issues/new)에 macOS와 에이전트 버전, 로컬 또는 원격 여부, 증상을 알려주세요. 개인 세션 로그는 올리지 마세요.
 

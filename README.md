@@ -50,12 +50,14 @@ The amber glow stays close to the working bar. Low Power Mode, Reduce Motion and
 
 The download is ad hoc signed and has no Apple notarization. macOS may block it on first launch. You can [build it locally](#build-from-source) with Xcode. A SHA-256 checksum accompanies each release.
 
+**Upgrading from 1.6.1 or earlier?** Quit NotchPulse and replace the app once at its current location. Starting with 1.7.0, NotchPulse checks GitHub roughly hourly while running. It verifies the signed feed and ZIP and restarts only the indicator. Open **Updates → Check for Updates…** to check now. Turn off **Updates → Automatically Update** to stop background checks.
+
 ## What it can see
 
 - **Local.** Codex and Claude Code work from local session files. Conversation links are specific to Codex. Optional hooks add event coverage and support for OpenCode 2 and Antigravity.
 - **Remote.** Keep the Codex desktop app connected to the remote host. NotchPulse reads the host catalog and events already delivered to this Mac. There's nothing extra to install on the other computer. Remote links include the original host.
 - **Limits.** A missing desktop event can delay or hide a status change. A working remote session expires after ten minutes of silence. Codex updates can change the underlying formats. See [how detection works](docs/ARCHITECTURE.md).
-- **Privacy.** NotchPulse makes no network requests. It reads local session data, including titles and folder paths. Optional hooks write filtered status metadata locally. [Hook setup and removal](docs/GETTING_STARTED.md#agents) are manual.
+- **Privacy.** The updater contacts GitHub to check for and download releases. Session data, titles and folder paths stay on your Mac. Optional hooks write filtered status metadata locally. [Hook setup and removal](docs/GETTING_STARTED.md#agents) are manual.
 
 ## Build from source
 
@@ -69,7 +71,7 @@ scripts/build-app.sh
 open .build/NotchPulse.app
 ```
 
-The Swift package has no third-party dependencies. If a light gets stuck, [open an issue](https://github.com/EMDPLab/notchpulse-codex/issues/new) with your macOS version, agent version, whether the session was local or remote, and what you saw. Please leave out private session logs.
+Swift Package Manager downloads the pinned [Sparkle](https://sparkle-project.org/) dependency for updates. For a custom build, switch off automatic updates to keep your changes. If a light gets stuck, [open an issue](https://github.com/EMDPLab/notchpulse-codex/issues/new) with your macOS version, agent version, whether the session was local or remote, and what you saw. Please leave out private session logs.
 
 ## Credits
 

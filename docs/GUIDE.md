@@ -30,9 +30,15 @@ Within a shared bar, errors take priority over requests for input, followed by w
 
 **Indicator** offers bar thicknesses of 10, 14 and 20 physical pixels. The bars turn upright in horizontal mode and adjust to fit shorter menu bars. Choose **Indicator → Local Left · Remote Right** for the default split layout. The two groups share a black background. Each retains at least 22 points of clickable width beside the camera across the full height of the menu bar. The middle of the camera area ignores clicks. It uses no Accessibility or Screen Recording permission. On Macs without a notch, the two groups sit side by side in a single menu bar item. To combine all sessions again, choose **Left of Notch**, **Right of Notch** or **Standard Menu Bar**. Reopening the running app opens its menu.
 
+## Updates
+
+**Upgrading from 1.6.1 or earlier?** Quit NotchPulse and replace the app once at its current location. Starting with 1.7.0, NotchPulse checks GitHub roughly hourly while running. It verifies the signed feed and ZIP and restarts only the indicator. Open **Updates → Check for Updates…** to check now. Turn off **Updates → Automatically Update** to stop background checks.
+
+Use the **Updates** submenu on either side to see the installed version and last check time. Closing the menu lets a prepared update restart the app. The update keeps the app at the same path for hooks. macOS may ask for permission if the destination is read-only. If a check fails, the existing app keeps running. Try a manual check to see the error.
+
 ## What it watches
 
-Codex and Claude Code work immediately when they write local session events. NotchPulse watches changes in their session folders and reads recent event metadata locally. It also recognizes existing SidePulse hook logs. Nothing is sent over the network. The default setup leaves agent settings alone.
+Codex and Claude Code work immediately when they write local session events. NotchPulse watches changes in their session folders and reads recent event metadata locally. It also recognizes existing SidePulse hook logs. Session data stays on the Mac. Only the updater contacts GitHub. The default setup leaves agent settings alone.
 
 **Codex Remote** shows sessions on connected Codex hosts when Codex Desktop delivers their activity to this Mac. Click a bar to see its session name. NotchPulse uses the local Codex host catalog and desktop log events. The remote computer needs no additional helper. Keep Codex Desktop connected. Sessions that produce no events on this Mac are invisible to the indicator. Codex updates may change the event formats.
 
@@ -46,7 +52,7 @@ Settle on a location for the app before installing hooks. Each optional hook cal
 
 ## Build and test
 
-Use Xcode with a Swift 6 toolchain. The package has no third-party package dependencies.
+Use Xcode with a Swift 6 toolchain. Swift Package Manager fetches Sparkle at the exact version in Package.resolved.
 
 ```sh
 swift test

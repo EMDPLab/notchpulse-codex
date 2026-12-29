@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 BUILD_DIR="${NOTCHPULSE_BUILD_DIR:-$PWD/.build}"
-swift build -c release --scratch-path "$BUILD_DIR"
+swift build -c release --scratch-path "$BUILD_DIR" --force-resolved-versions
 BIN="$(swift build -c release --scratch-path "$BUILD_DIR" --show-bin-path)"
 OUT="$BUILD_DIR/NotchPulse.app"
 STAGE=$(mktemp -d "$BUILD_DIR/pulse.XXXXXX")
@@ -11,7 +11,13 @@ BASE="$STAGE/NotchPulse.app/Contents"
 mkdir -p "$BASE/MacOS" "$BASE/Helpers" "$BASE/Resources" "$STAGE/AppIcon.iconset"
 cp "$BIN/NotchPulse" "$BASE/MacOS/"
 cp "$BIN/sidepulse" "$BASE/Helpers/"
+ditto "$BIN/Sparkle.framework" "$BASE/Frameworks/Sparkle.framework"
+cp "$BUILD_DIR/artifacts/sparkle/Sparkle/LICENSE" "$BASE/Resources/Sparkle-LICENSE.txt"
 cp Resources/Info.plist "$BASE/"
+if [[ -n "${NOTCHPULSE_VERSION:-}" ]]; then
+    plutil -replace CFBundleShortVersionString -string "$NOTCHPULSE_VERSION" "$BASE/Info.plist"
+    plutil -replace CFBundleVersion -string "${NOTCHPULSE_BUILD_NUMBER:?}" "$BASE/Info.plist"
+fi
 plutil -lint "$BASE/Info.plist"
 cp LICENSE "$BASE/Resources/LICENSE.txt"
 swift scripts/icon.swift "$STAGE/AppIcon.iconset"

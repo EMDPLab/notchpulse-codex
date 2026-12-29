@@ -29,6 +29,8 @@ The side follows **where the work runs**. If you use a phone to control a task t
 4. Find the small bars at the top edge next to the camera. There is no Dock icon. Without a notch, the two groups sit together in the menu bar. With no recent sessions you should see three blue slots per side.
 5. Click **beside** the camera, then choose **Preview Signals → Multiple Sessions**. The selected side changes colors for three seconds. This checks the display. The next step checks real activity.
 
+**Upgrading from 1.6.1 or earlier?** Quit NotchPulse and replace the app once at its current location. Starting with 1.7.0, NotchPulse checks GitHub roughly hourly while running. It verifies the signed feed and ZIP and restarts only the indicator. Open **Updates → Check for Updates…** to check now. Turn off **Updates → Automatically Update** to stop background checks.
+
 **If macOS blocks the app.** This build is ad hoc signed and has no Apple notarization. You can [build it yourself](../README.md#build-from-source). If the only warning is an unidentified developer or missing notarization, and you trust the downloaded app, try opening it once, then follow [Apple’s instructions](https://support.apple.com/en-us/102445) under **System Settings → Privacy & Security → Open Anyway**. Do not override a malware or damaged-app warning. The indicator does not need Accessibility, Screen Recording or Full Disk Access.
 
 <a id="local"></a>

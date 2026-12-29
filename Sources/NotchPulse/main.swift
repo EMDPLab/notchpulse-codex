@@ -6,6 +6,7 @@ import SidePulseCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let indicator = Indicator()
     private let hooks = HookMenu()
+    private let updates = AppUpdates()
     private let defaults = UserDefaults.standard
     private var snapshot = MonitorSnapshot.empty()
     private var boards: [SessionGroup: DotBoard] = [:]
@@ -47,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         center.addObserver(self, selector: #selector(position), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         position()
         monitor.start()
+        updates.start()
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) { position() }
@@ -238,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } catch { _ = notice("Login item unavailable", error.localizedDescription) }
         }
         menu.addItem(.separator())
+        updates.addMenu(to: menu)
         menu.row("Quit NotchPulse", key: "q") { NSApp.terminate(nil) }
         indicator.open(menu, for: group)
     }

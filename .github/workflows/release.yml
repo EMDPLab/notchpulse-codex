@@ -1,0 +1,66 @@
+name: Publish NotchPulse
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: notchpulse-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'EMDPLab/notchpulse-codex'
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test on Apple silicon
+        run: |
+          test "$(uname -m)" = arm64
+          swift test --force-resolved-versions
+
+      - name: Build and check the distribution
+        run: |
+          # Each main push advances both versions. Re-running a job keeps its number.
+          version="1.7.$((GITHUB_RUN_NUMBER - 1))"
+          build="$((15 + GITHUB_RUN_NUMBER))"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          NOTCHPULSE_VERSION="$version" NOTCHPULSE_BUILD_NUMBER="$build" scripts/build-app.sh
+          mkdir dist
+          zip="NotchPulse-$version-macOS-arm64.zip"
+          ditto -c -k --norsrc --noextattr --noacl --keepParent .build/NotchPulse.app "dist/$zip"
+          (cd dist && shasum -a 256 "$zip" > SHA256SUMS.txt)
+          ditto -x -k "dist/$zip" "$RUNNER_TEMP/check"
+          codesign --verify --deep --strict "$RUNNER_TEMP/check/NotchPulse.app"
+          "$RUNNER_TEMP/check/NotchPulse.app/Contents/MacOS/NotchPulse" --status
+
+      - name: Sign update archive and feed
+        env:
+          SIGNING_KEY: ${{ secrets.NOTCHPULSE_ED_KEY }}
+        run: |
+          test -n "$SIGNING_KEY"
+          printf '%s\n' "$SIGNING_KEY" | .build/artifacts/sparkle/Sparkle/bin/generate_appcast \
+            --ed-key-file - --download-url-prefix \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION/" dist
+
+      - name: Check signatures and metadata
+        run: swift scripts/verify-update.swift dist .build/NotchPulse.app
+
+      - name: Publish only if this commit is still main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "A newer push superseded this build."
+            exit 0
+          fi
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --latest \
+            --title "NotchPulse $VERSION" --notes-file .github/release.md \
+            dist/NotchPulse-*.zip dist/SHA256SUMS.txt dist/appcast.xml
