@@ -14,7 +14,7 @@ concurrency:
 jobs:
   release:
     if: github.repository == 'EMDPLab/notchpulse-codex'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,7 +51,26 @@ jobs:
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION/" dist
 
       - name: Check signatures and metadata
-        run: swift scripts/verify-update.swift dist .build/NotchPulse.app
+        run: |
+          swift scripts/verify-update.swift dist .build/NotchPulse.app
+          # Tamper with disposable copies. Neither modification may pass verification.
+          for asset in dist/appcast.xml dist/*.zip; do
+            fixture="$(mktemp -d)"
+            cp dist/* "$fixture/"
+            python3 - "$fixture/$(basename "$asset")" <<'PYTHON'
+          from pathlib import Path
+          import sys
+          path = Path(sys.argv[1])
+          data = bytearray(path.read_bytes())
+          data[100] ^= 1
+          path.write_bytes(data)
+          PYTHON
+            if swift scripts/verify-update.swift "$fixture" .build/NotchPulse.app 2>"$fixture/result"; then
+              echo "Accepted a modified asset"
+              exit 1
+            fi
+            grep -Eq 'Invalid (feed|archive) signature' "$fixture/result"
+          done
 
       - name: Publish only if this commit is still main
         env:
