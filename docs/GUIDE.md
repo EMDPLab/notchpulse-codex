@@ -20,17 +20,17 @@ Read each column from top to bottom, starting on the left. Choose **Bars → Hor
 
 **Bars → Automatic** adds a second column when a fourth session appears on that side at the default size. Each side has its own capacity and position history. With larger bars or a shorter menu bar, the app fits as many as it can vertically before adding columns. You can also select 1 combined bar or a fixed group of 2, 3, 4 or 6 bars. The 20-pixel setting supports up to 4 bars. If the sessions outnumber the bars, the last bar combines the remaining sessions. Open that row in the menu for individual details.
 
-Each session keeps its position as its status changes while there is space. A session’s subagents share its bar. Unopened results stay green even when another session is busy. **Clear Completed** frees those positions. Unused bars are bright blue. **Launch at Login** is optional.
+Each session keeps its position as its status changes while there is space. A session’s subagents share its bar. Unopened results stay green even when another session is busy. **Clear Completed** frees those positions. Unused slots appear as thin gray lines. **Launch at Login** is optional.
 
 | Signal | Meaning |
 | --- | --- |
-| Blue | Idle |
+| Thin gray line | Idle |
 | Cycling amber | Working or running a tool |
-| Green | Done, until opened, cleared or 20 minutes have elapsed |
+| Bright green bar | Done, until opened, cleared or 20 minutes have elapsed |
 | Steady red | Input or permission needed |
 | Double red blink | Blocked or failed |
 
-Within a shared bar, errors take priority over requests for input, followed by work in progress and completed sessions. **Preview Signals → Multiple Sessions** shows a color sample for three seconds. The ambient glow follows the working pulse and error blink. Low Power Mode, Reduce Motion and turning off **Indicator → Animate** disable the animations. The menu always provides a text label.
+Within a shared bar, errors take priority over requests for input, followed by work in progress and completed sessions. With two or more bars, use **Preview Signals → Idle vs Done** to compare the thin gray line and the full green bar for three seconds. **Multiple Sessions** also previews work and alerts. The ambient glow follows the working pulse and error blink. Low Power Mode, Reduce Motion and turning off **Indicator → Animate** disable the animations. The menu always provides a text label.
 
 **Indicator** offers bar thicknesses of 10, 14 and 20 physical pixels. The bars turn upright in horizontal mode and adjust to fit shorter menu bars. Choose **Indicator → Local Left · Remote Right** for the default split layout. The two groups share a black background. Each retains at least 22 points of clickable width beside the camera across the full height of the menu bar. The middle of the camera area ignores clicks. It uses no Accessibility or Screen Recording permission. On Macs without a notch, the two groups sit side by side in a single menu bar item. To combine all sessions again, choose **Left of Notch**, **Right of Notch** or **Standard Menu Bar**. Reopening the running app opens its menu.
 

@@ -3,17 +3,14 @@ import PulseMonitor
 
 extension Signal {
     var color: NSColor {
-        switch self {
-        case .idle: return NSColor(srgbRed: 0.25, green: 0.69, blue: 1, alpha: 1)
-        case .working: return NSColor(srgbRed: 1, green: 0.67, blue: 0.10, alpha: 1)
-        case .done: return NSColor(srgbRed: 0.17, green: 0.94, blue: 0.50, alpha: 1)
-        case .waiting, .error: return NSColor(srgbRed: 1, green: 0.22, blue: 0.25, alpha: 1)
-        }
+        let rgb = sRGB
+        return NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
     }
 
     var symbol: String {
         switch self {
-        case .idle, .working: return "rectangle.fill"
+        case .idle: return "minus"
+        case .working: return "rectangle.fill"
         case .done: return "checkmark.circle.fill"
         case .waiting: return "questionmark.circle.fill"
         case .error: return "exclamationmark.triangle.fill"
@@ -21,8 +18,14 @@ extension Signal {
     }
 
     var icon: NSImage? {
-        NSImage(systemSymbolName: symbol, accessibilityDescription: rawValue)?
-            .withSymbolConfiguration(.init(paletteColors: self == .working || self == .idle ? [color] : [.white, color]))
+        let colors: [NSColor]
+        switch self {
+        case .idle, .working: colors = [color]
+        case .done: colors = [.black, color]
+        case .waiting, .error: colors = [.white, color]
+        }
+        return NSImage(systemSymbolName: symbol, accessibilityDescription: rawValue)?
+            .withSymbolConfiguration(.init(paletteColors: colors))
     }
 }
 
@@ -99,7 +102,8 @@ final class IndicatorView: NSView {
             glow.frame = CGRect(x: center - radius, y: rect.midY - radius,
                                 width: radius * 2, height: radius * 2)
         }
-        for (lamp, rect) in zip(lamps, bars) {
+        for ((lamp, slot), signal) in zip(zip(lamps, bars), rendered) {
+            let rect = signal.barFrame(in: slot, scale: scale)
             lamp.contentsScale = scale
             lamp.frame = rect
             let joined = rect.minX == bounds.minX || rect.maxX == bounds.maxX
@@ -148,6 +152,7 @@ final class IndicatorView: NSView {
         }
         if accessibilityLabel() != detail { setAccessibilityLabel(detail) }
         guard signals != rendered || animate != animating else { return }
+        if signals != rendered { needsLayout = true }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -190,8 +195,8 @@ final class IndicatorView: NSView {
         switch signal {
         case .working:
             cycle = CAKeyframeAnimation(keyPath: "backgroundColor")
-            let ember = NSColor(srgbRed: 1, green: 0.46, blue: 0.035, alpha: 1).cgColor
-            let amber = NSColor(srgbRed: 1, green: 0.84, blue: 0.24, alpha: 1).cgColor
+            let ember = NSColor(srgbRed: 1, green: 0.53, blue: 0.02, alpha: 1).cgColor
+            let amber = NSColor(srgbRed: 1, green: 0.80, blue: 0.17, alpha: 1).cgColor
             cycle.values = [amber, ember, amber]
             cycle.keyTimes = [0, 0.5, 1]
             cycle.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: 2)

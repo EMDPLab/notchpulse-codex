@@ -26,8 +26,8 @@ The side follows **where the work runs**. If you use a phone to control a task t
 
    Look for the ZIP filename followed by **OK**. If it fails, stop and check that both files came from the same release.
 3. Double-click the ZIP, move **NotchPulse.app** to **Applications** and open it. Keep the app there if you plan to install hooks.
-4. Find the small bars at the top edge next to the camera. There is no Dock icon. Without a notch, the two groups sit together in the menu bar. With no recent sessions you should see three blue slots per side.
-5. Click **beside** the camera, then choose **Preview Signals → Multiple Sessions**. The selected side changes colors for three seconds. This checks the display. The next step checks real activity.
+4. Find the small bars at the top edge next to the camera. There is no Dock icon. Without a notch, the two groups sit together in the menu bar. With no recent sessions you should see three thin gray lines on each side.
+5. Click **beside** the camera, then choose **Preview Signals → Multiple Sessions**. The selected side changes colors for three seconds. Choose **Idle vs Done** in the same menu to compare a thin gray line with a bright green bar. This checks the display. The next step checks real activity.
 
 **Upgrading from 1.6.1 or earlier?** Quit NotchPulse and replace the app once at its current location. Starting with 1.7.0, NotchPulse checks GitHub roughly hourly while running. It verifies the signed feed and ZIP and restarts only the indicator. Open **Updates → Check for Updates…** to check now. Turn off **Updates → Automatically Update** to stop background checks.
 
@@ -43,9 +43,9 @@ If an update asks to access Documents, check the app location. Install in **Appl
 
    > Summarize the top-level folders in this project in five bullets. Do not edit files.
 
-3. Watch the **left** side. An available slot pulses amber, then turns green when the answer arrives. A short task can go straight to green. If you see blue after a few seconds, click the left side and choose **Refresh Sessions**.
+3. Watch the **left** side. An available slot pulses amber, then turns green when the answer arrives. A short task can go straight to green. If all the lines stay gray after a few seconds, click the left side and choose **Refresh Sessions**.
 4. Click the left group and select the row marked **Done**. Check its subtitle for the conversation title or project. The desktop app opens that Codex thread. Running and waiting rows also work. The desktop app must have access to the same thread to open it.
-5. When macOS opens the link, that slot returns to blue unless another session needs it. Unopened results stay green for up to 20 minutes. Use **Clear Completed** to dismiss all remaining results on that side.
+5. When macOS opens the link, that slot returns to a thin gray line unless another session needs it. Unopened results stay green for up to 20 minutes. Use **Clear Completed** to dismiss all remaining results on that side.
 
 If this works and you only use local tasks, you're ready. **Launch at Login** is optional.
 
@@ -96,7 +96,7 @@ To remove a hook, select the same provider again and choose **Remove** before mo
 | Symptom | What to check |
 | --- | --- |
 | No lights | Reopen NotchPulse from Applications. Check the menu bar on a display without a notch. To restore the split layout, choose **Indicator → Local Left · Remote Right**. |
-| Preview works, real tasks stay blue | Start a new task under the same macOS user. Use **Refresh Sessions**. The default locations are `~/.codex/sessions` and `~/.claude/projects`. An app launched from Finder may not inherit a custom `CODEX_HOME` or `CLAUDE_CONFIG_DIR` from your shell. |
+| Preview works, real tasks stay gray | Start a new task under the same macOS user. Use **Refresh Sessions**. The default locations are `~/.codex/sessions` and `~/.claude/projects`. An app launched from Finder may not inherit a custom `CODEX_HOME` or `CLAUDE_CONFIG_DIR` from your shell. |
 | Only the left side works | First open the remote conversation in the desktop app on this Mac. Confirm that the host is online and the project location is remote. Try a new request from this Mac, wait about ten seconds and refresh. |
 | Red or green never appears | Some desktop versions omit particular notifications. Check the conversation in Codex. A remote working light can disappear after ten minutes without events. |
 | The wrong side opens, or clicking does nothing | Check the session title under the numbered row. For Codex, confirm the desktop app is installed and can open that project on the original host. Option-clicking a local row reveals its folder in Finder. |

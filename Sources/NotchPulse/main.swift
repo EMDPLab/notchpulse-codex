@@ -239,6 +239,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let colors = menu.branch("Preview Signals", symbol: "paintpalette")
         colors.addItem(.sectionHeader(title: "Preview for 3 seconds"))
         if board.dots.count > 1 {
+            colors.row("Idle vs Done", icon: Signal.done.icon) {
+                self.test([.idle, .done, .idle], on: group)
+            }
             colors.row("Multiple Sessions", icon: NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)) {
                 self.test([.working, .waiting, .done, .idle, .working, .error], on: group)
             }

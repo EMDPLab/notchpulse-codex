@@ -23,7 +23,7 @@ Click either side, then select a conversation to open it in Codex. You can aim f
 
 ![A local task finishes. A remote task asks a question. After answering in Codex, select Done on the right to reopen the remote test results.](docs/assets/walkthrough-en.gif)
 
-[Download the 21-second MP4](https://github.com/EMDPLab/notchpulse-codex/releases/download/v1.6.1/NotchPulse-demo-en.mp4) · Illustrated with sample sessions. Answer in Codex, then choose **Done** from the notch menu to read the result.
+[Download the 21-second MP4](https://github.com/EMDPLab/notchpulse-codex/releases/download/v1.7.6/NotchPulse-demo-en.mp4) · Illustrated with sample sessions. Answer in Codex, then choose **Done** from the notch menu to read the result.
 
 ## Read the lights
 
@@ -31,13 +31,15 @@ Click either side, then select a conversation to open it in Codex. You can aim f
 | --- | --- |
 | 🟠 Pulsing amber | The session is working. |
 | 🔴 Steady red | A question or approval needs your attention. |
-| 🟢 Green | Work finished. Pick the row to read the result. |
+| 🟢 Bright green bar | Work finished. Pick the row to read the result. |
 | 🔴 Double blink | The session was blocked or failed. |
-| 🔵 Blue | The slot is free. |
+| ➖ Thin gray line | The slot is free. |
+
+Choose **Preview Signals → Idle vs Done** to compare the two for three seconds. At the default size, an empty slot is 4 pixels tall and a finished task is 10 pixels tall. You can click anywhere in the group.
 
 Three lights stack on each side by default. A fourth session adds another column. After six, the last light groups the remaining sessions in a submenu. An unopened result stays green for up to 20 minutes. **Clear Completed** clears only the side you clicked.
 
-**Opening a Codex session resets its light.** When macOS hands off the link, that slot returns to blue unless another session needs it. Other lights stay in place. A new question, a change in status or a new turn can light it again. Option-clicking to reveal a folder leaves the status alone.
+**Opening a Codex session resets its light.** When macOS hands off the link, that slot returns to a thin gray line unless another session needs it. Other lights stay in place. A new question, a change in status or a new turn can light it again. Option-clicking to reveal a folder leaves the status alone.
 
 **When any bar turns red, a soft red light follows both sides and the bottom of the notch.** The rim slowly brightens and dims until the last red bar clears. The bar stays steady for a question or approval and blinks twice for an error. Try **Preview Signals → Waiting for input** to see it for three seconds.
 

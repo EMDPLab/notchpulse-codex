@@ -11,6 +11,24 @@ public enum Signal: String, CaseIterable {
 
     public var isRedAlert: Bool { self == .waiting || self == .error }
 
+    public var sRGB: (red: CGFloat, green: CGFloat, blue: CGFloat) {
+        switch self {
+        case .idle: return (0.40, 0.40, 0.40)
+        case .working: return (1, 0.69, 0.10)
+        case .done: return (0.36, 1, 0.35)
+        case .waiting, .error: return (1, 0.22, 0.25)
+        }
+    }
+
+    /// Shrink only the paint inside a vacant slot, keeping its notch edge and hit area.
+    public func barFrame(in slot: CGRect, scale: CGFloat) -> CGRect {
+        guard self == .idle, scale > 0 else { return slot }
+        let pixels = (slot.height * scale).rounded()
+        let height = max(1, min((pixels * 0.4).rounded(), (2.5 * scale).rounded()))
+        let inset = max(0, ((pixels - height) / 2).rounded(.down)) / scale
+        return slot.insetBy(dx: 0, dy: inset)
+    }
+
     public init(mode: AgentMode) {
         switch mode {
         case .idleReady, .unknown: self = .idle
