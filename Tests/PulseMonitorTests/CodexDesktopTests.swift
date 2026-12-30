@@ -553,4 +553,131 @@ final class CodexDesktopTests: XCTestCase {
         try reply(10)
         XCTAssertEqual(preview(11).rows.first?.signal, .working)
     }
+
+    func testLateHostAfterTwoMinutesMatchesFreshLaunch() throws {
+        let id = UUID().uuidString.lowercased()
+        try start(id)
+        try question(1, thread: id)
+        XCTAssertTrue(store.refresh(now: now + 2).statuses.isEmpty)
+        // An unrelated log event arrives before the catalog finally catches up.
+        _ = store.refresh(changed: [physical(log)], now: now + 130)
+        try writeDB(catalog, "INSERT INTO local_thread_catalog VALUES ('ssh:host','\(id)','Late',0,NULL)")
+        try writeDB(catalog, "INSERT INTO local_thread_catalog_hosts VALUES ('ssh:host','ssh')")
+        let live = store.refresh(changed: [physical(catalog)], now: now + 150)
+        let fresh = ActivityStore(paths: paths).refresh(now: now + 150)
+        XCTAssertEqual(fresh.aggregate.mode, .waitingForInput)
+        XCTAssertEqual(live.statuses, fresh.statuses)
+    }
+
+    func testOpenedRemoteNewTurnAndProgressArriveTogether() throws {
+        try start(remoteID)
+        try heartbeat(remoteID, 1)
+        store.didOpen(try XCTUnwrap(store.refresh(now: now + 2).statuses.first))
+        try heartbeat(remoteID, 3)
+        XCTAssertEqual(store.refresh(changed: [physical(log)], now: now + 4).aggregate.mode, .idleReady)
+        try start(remoteID, 5)
+        try emit("[host-app-server-manager] Reasoning summary part added threadId=\(remoteID) turnId=\(UUID().uuidString)", 6)
+        let live = store.refresh(changed: [physical(log)], now: now + 7)
+        XCTAssertEqual(live.aggregate.mode, .working)
+        XCTAssertEqual(live.statuses, ActivityStore(paths: paths).refresh(now: now + 7).statuses)
+    }
+
+    func testNotificationHostBeforeCatalogHasAClickableRemoteRow() throws {
+        let id = UUID().uuidString.lowercased()
+        let parts = ["profile","account","ssh:demo",id,turn,"request"]
+        let token = String(decoding: try JSONEncoder().encode(parts), as: UTF8.self)
+        try emit("[desktop-notifications] forward show kind=question notificationId=async-question-\(token)")
+        let snap = store.refresh(now: now + 1)
+        XCTAssertEqual(snap.aggregate.mode, .waitingForInput)
+        XCTAssertEqual(snap.statuses.first?.desktopThread?.hostID, "ssh:demo")
+        XCTAssertNotNil(snap.statuses.first?.codexThreadURL)
+    }
+
+    func testRecentlyObservedRemoteTurnWithoutStartLog() throws {
+        try catalogUpdate(0)
+        try writeDB(catalog, """
+            ALTER TABLE active_chat_turns ADD COLUMN observed_at_ms INTEGER;
+            INSERT INTO active_chat_turns VALUES ('\(remoteID)',\(Int(now.timeIntervalSince1970) * 1000)),
+               ('\(localID)',\(Int(now.timeIntervalSince1970) * 1000));
+            """)
+        let snap = store.refresh(now: now + 1)
+        XCTAssertEqual(snap.statuses.map(\.sessionID), [remoteID])
+        XCTAssertEqual(snap.aggregate.mode, .working)
+        try question(2)
+        XCTAssertEqual(store.refresh(changed: [physical(log)], now: now + 3).aggregate.mode, .waitingForInput)
+        try emit("[desktop-notifications] received turn-complete conversationId=\(remoteID) turnId=\(turn)", 4)
+        XCTAssertEqual(store.refresh(changed: [physical(log)], now: now + 5).aggregate.mode, .completed)
+        XCTAssertEqual(store.refresh(changed: [physical(catalog)], now: now + 6).aggregate.mode, .completed)
+    }
+
+    func testDesktopLogTruncatedAndRefilledBeyondCursor() throws {
+        try start(remoteID)
+        XCTAssertEqual(store.refresh(now: now).aggregate.mode, .working)
+        let file = try FileHandle(forWritingTo: log)
+        defer { try? file.close() }
+        try file.truncate(atOffset: 0)
+        let line = "\(TimeFormat.iso8601Millis(now + 1)) info [desktop-notifications] received turn-complete conversationId=\(remoteID) turnId=\(turn)\n"
+        try file.write(contentsOf: Data((line + String(repeating: "extra\n", count: 20)).utf8))
+        let live = store.refresh(changed: [physical(log)], now: now + 2)
+        XCTAssertEqual(live.aggregate.mode, .completed)
+        XCTAssertEqual(live.statuses, ActivityStore(paths: paths).refresh(now: now + 2).statuses)
+    }
+
+    func testBusyCatalogRecoversWithoutNewWritesOrManualRefresh() throws {
+        try start(remoteID)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(catalog.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "BEGIN EXCLUSIVE", nil, nil, nil), SQLITE_OK)
+        let unavailable = expectation(description: "Initial read locked")
+        let active = expectation(description: "Recovered after writer unlocks")
+        var initial = true
+        let monitor = ActivityMonitor(paths: paths) { snap in
+            if initial {
+                initial = false
+                XCTAssertTrue(snap.statuses.isEmpty)
+                unavailable.fulfill()
+            } else if snap.aggregate.mode == .working {
+                active.fulfill()
+            }
+        }
+        monitor.start()
+        defer { monitor.stop() }
+        wait(for: [unavailable], timeout: 3)
+        XCTAssertEqual(sqlite3_exec(db, "COMMIT", nil, nil, nil), SQLITE_OK)
+        wait(for: [active], timeout: 3)
+    }
+
+    func testActiveCatalogIgnoresExpiredObservationsAndLocalThreads() throws {
+        try catalogUpdate(0)
+        try writeDB(catalog, """
+            ALTER TABLE active_chat_turns ADD COLUMN observed_at_ms INTEGER;
+            INSERT INTO active_chat_turns VALUES ('\(remoteID)',\(Int(now.timeIntervalSince1970 - 610) * 1000)),
+               ('\(localID)',\(Int(now.timeIntervalSince1970) * 1000));
+            """)
+        XCTAssertTrue(store.refresh(now: now).statuses.isEmpty)
+    }
+
+    func testReplacedCatalogAndSplitDesktopLineWithoutRelaunch() throws {
+        let id = UUID().uuidString.lowercased()
+        try start(id)
+        XCTAssertTrue(store.refresh(now: now).statuses.isEmpty)
+        let new = catalog.appendingPathExtension("new")
+        try writeDB(new, """
+            CREATE TABLE local_thread_catalog_hosts(host_id TEXT PRIMARY KEY,host_kind TEXT);
+            CREATE TABLE local_thread_catalog(host_id TEXT,thread_id TEXT,display_title TEXT,missing_candidate INT,thread_source TEXT);
+            INSERT INTO local_thread_catalog_hosts VALUES ('ssh:host','ssh');
+            INSERT INTO local_thread_catalog VALUES ('ssh:host','\(id)','New',0,NULL);
+            """)
+        _ = try FileManager.default.replaceItemAt(catalog, withItemAt: new)
+        let live = store.refresh(changed: [physical(catalog)], now: now + 1)
+        XCTAssertEqual(live.aggregate.mode, .working)
+        let f = try FileHandle(forWritingTo: log)
+        defer { try? f.close() }
+        try f.seekToEnd()
+        try f.write(contentsOf: Data("\(TimeFormat.iso8601Millis(now + 2)) info [desktop-notifications] received ".utf8))
+        XCTAssertEqual(store.refresh(changed: [physical(log)], now: now + 3).aggregate.mode, .working)
+        try f.write(contentsOf: Data("question conversationId=\(id) turnId=\(turn)\n".utf8))
+        XCTAssertEqual(store.refresh(changed: [physical(log)], now: now + 4).aggregate.mode, .waitingForInput)
+    }
 }

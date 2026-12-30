@@ -8,7 +8,9 @@ final class ChangeWatch {
     private var files = [URL: DispatchSourceFileSystemObject]()
     private var known = Set<URL>()
     private var pending = Set<URL>()
-    private var batch: DispatchWorkItem?
+    private var batch: DispatchSourceTimer?
+    private var lastLogRead = -Double.infinity
+    private var due = Double.infinity
     private var cadence = WriteCadence()
     private var delivered = [URL: FileStamp]()
 
@@ -35,6 +37,7 @@ final class ChangeWatch {
     }
 
     func sync(_ desired: Set<URL>, changed: Set<URL>, full: Bool) {
+        if !full && known == desired && changed.allSatisfy({ files[$0] != nil }) { return }
         for url in known.subtracting(desired) {
             files.removeValue(forKey: url)?.cancel()
             delivered.removeValue(forKey: url)
@@ -62,33 +65,63 @@ final class ChangeWatch {
         }
     }
 
+    /// Directory events can arrive long after the vnode delivered the same write.
+    /// Discard those echoes without starting another timer.
+    func directoryChanged(_ paths: Set<URL>) {
+        enqueue(paths.filter { url in
+            guard !pending.contains(url) else { return false }
+            guard files[url] != nil, let last = delivered[url] else { return true }
+            return FileStamp(url) != last
+        })
+    }
+
     /// Bound the work during streaming writes without postponing a busy file indefinitely.
     func enqueue(_ paths: Set<URL>) {
+        guard !paths.isEmpty else { return }
         pending.formUnion(paths)
-        guard batch == nil, !pending.isEmpty else { return }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.batch = nil
-            var changed = Set<URL>()
-            for url in self.pending {
-                // Capture before reading so an append during the read is never lost.
-                let stamp = FileStamp(url)
-                if stamp == nil || stamp != self.delivered[url] { changed.insert(url) }
-                if self.known.contains(url) { self.delivered[url] = stamp }
-            }
-            self.pending.removeAll(keepingCapacity: true)
-            guard !changed.isEmpty else { return }
-            self.cadence.recordRead(at: ProcessInfo.processInfo.systemUptime)
-            self.deliver(changed)
+        let now = ProcessInfo.processInfo.systemUptime
+        // A desktop notification can advance the deadline for an existing
+        // batch. Reuse one disarmed timer instead of queuing cancelled wakeups.
+        let desktop = paths.contains { $0.pathExtension == "log" }
+        let delay = desktop ? max(0, lastLogRead + 0.055 - now) : cadence.delay(at: now)
+        guard now + delay < due else { return }
+        if delay == 0 {
+            if due.isFinite { batch?.schedule(deadline: .distantFuture) }
+            flush()
+            return
         }
-        batch = work
-        let delay = cadence.delay(at: ProcessInfo.processInfo.systemUptime)
-        queue.asyncAfter(deadline: .now() + delay, execute: work)
+        if batch == nil {
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.setEventHandler { [weak self] in self?.flush() }
+            timer.resume()
+            batch = timer
+        }
+        due = now + delay
+        batch?.schedule(deadline: .now() + delay, leeway: .milliseconds(4))
+    }
+
+    private func flush() {
+        due = .infinity
+        var changed = Set<URL>()
+        for url in pending {
+            // Capture before reading so an append during the read is never lost.
+            let stamp = FileStamp(url)
+            if stamp == nil || stamp != delivered[url] { changed.insert(url) }
+            if known.contains(url) { delivered[url] = stamp }
+        }
+        pending.removeAll(keepingCapacity: true)
+        guard !changed.isEmpty else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        cadence.recordRead(at: now)
+        if changed.contains(where: { $0.pathExtension == "log" }) { lastLogRead = now }
+        deliver(changed)
     }
 
     func stop() {
         batch?.cancel()
         batch = nil
+        due = .infinity
+        lastLogRead = -.infinity
         pending.removeAll()
         for f in files.values { f.cancel() }
         files.removeAll()

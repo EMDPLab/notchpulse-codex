@@ -1,4 +1,5 @@
 import XCTest
+import SidePulseCore
 import PulseMonitor
 
 final class NotchHaloTests: XCTestCase {
@@ -14,6 +15,48 @@ final class NotchHaloTests: XCTestCase {
 
     func testOnlyQuestionsAndErrorsLightTheRim() {
         XCTAssertEqual(Signal.allCases.filter(\.isRedAlert), [.waiting, .error])
+    }
+
+    func testCompletionFlashesOnceAcrossGroupsAndIgnoresStartupAndClear() {
+        let now = Date()
+        func row(_ provider: String, _ mode: AgentMode, _ time: Date) -> AgentStatus {
+            AgentStatus(provider: provider, agentID: provider, displayName: provider,
+                        mode: mode, updatedAt: time, eventName: "DesktopTurn", sessionID: provider)
+        }
+        var pulse = CompletionPulse()
+        func observe(_ rows: [AgentStatus], at time: Date) -> Bool {
+            pulse.consume(SnapshotBuilder.build(statuses: rows, config: MonitorConfig(), now: time, sources: []))
+        }
+        let initial = row("codex", .completed, now)
+        let running = row("codex-remote", .working, now)
+        XCTAssertFalse(observe([initial, running], at: now))
+        XCTAssertFalse(observe([running], at: now + 1))
+        let done = row("codex-remote", .completed, now + 2)
+        let other = row("codex", .working, now + 1)
+        XCTAssertTrue(observe([other, done], at: now + 2))
+        XCTAssertFalse(observe([done, other], at: now + 3))
+        XCTAssertFalse(observe([row("codex-remote", .completed, now + 3), other], at: now + 4))
+        let next = row("codex", .completed, now + 5)
+        XCTAssertTrue(observe([next, done], at: now + 5))
+        XCTAssertFalse(observe([], at: now + 6))
+        XCTAssertFalse(observe([initial], at: now + 200))
+        XCTAssertTrue(observe([row("codex-remote", .completed, now + 201)], at: now + 202))
+    }
+
+    func testGreenRimFollowsBothSidesAndBottomOfNotch() throws {
+        let notch = try outline()
+        let image = try XCTUnwrap(notch.completionHalo(scale: 2))
+        let data = try XCTUnwrap(image.dataProvider?.data) as Data
+        let y = Int(notch.frame.height * 2)
+        let center = image.width / 2
+        for (x, y) in [(center, y), (42, y / 2), (image.width - 42, y / 2)] {
+            let pixel = y * image.bytesPerRow + x * 4
+            XCTAssertGreaterThan(data[pixel + 1], data[pixel])
+            XCTAssertGreaterThan(data[pixel + 1], data[pixel + 2])
+            XCTAssertGreaterThan(data[pixel + 3], 220)
+        }
+        XCTAssertEqual(data[center * 4 + 3], 0)
+        XCTAssertNil(notch.completionHalo(scale: 0))
     }
 
     func testSpillFitsBelowTheDisplayEdge() throws {

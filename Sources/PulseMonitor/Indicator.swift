@@ -40,6 +40,35 @@ public enum Signal: String, CaseIterable {
     }
 }
 
+/// Compare session identities, not bar positions. A completed row can move to
+/// the stale list while another session is still active on either side.
+public struct CompletionPulse {
+    private var finished: Set<String>?
+    private var active = Set<String>()
+
+    public init() {}
+
+    public mutating func consume(_ snapshot: MonitorSnapshot) -> Bool {
+        var next = Set<String>()
+        var running = Set<String>()
+        var pulse = false
+        let rows = SessionRows.recent(snapshot: snapshot, retention: SnapshotBuilder.completedVisible, limit: .max)
+        for row in rows where !row.acknowledged {
+            if row.mode.isActive { running.insert(row.agentID) }
+            guard row.mode == .completed else { continue }
+            next.insert(row.agentID)
+            // Seed silently at launch and skip historical results on a rescan.
+            if let finished, !finished.contains(row.agentID),
+               active.contains(row.agentID) || row.age(now: snapshot.collectedAt) <= 15 {
+                pulse = true
+            }
+        }
+        finished = next
+        active = running
+        return pulse
+    }
+}
+
 public enum Placement: String, CaseIterable {
     case split = "Local Left · Remote Right"
     case right = "Right of Notch"
@@ -83,6 +112,14 @@ public struct NotchOutline {
     /// Rasterized once per outline, at the display's backing scale. Stroke the open edge
     /// so the camera stays dark and no horizontal stripe crosses the top of the screen.
     public func redHalo(scale: CGFloat) -> CGImage? {
+        halo(scale: scale, completion: false)
+    }
+
+    public func completionHalo(scale: CGFloat) -> CGImage? {
+        halo(scale: scale, completion: true)
+    }
+
+    private func halo(scale: CGFloat, completion: Bool) -> CGImage? {
         guard scale.isFinite, scale > 0, scale <= 8,
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: Int(ceil(haloFrame.width * scale)),
@@ -94,19 +131,23 @@ public struct NotchOutline {
         context.translateBy(x: Self.spread, y: Self.spread)
         context.setLineCap(.round)
         context.setLineJoin(.round)
-        // Broad crimson spill, then a narrow, brighter red core. The color bars sit above it.
+        // A broad spill and narrow bright core. The bars sit above both layers.
+        let green = Signal.done.sRGB
         for radius in stride(from: Self.spread, through: 1, by: -0.5) {
             let falloff = 1 - radius / Self.spread
-            context.setStrokeColor(red: 1, green: 0.025, blue: 0.09, alpha: 0.20 * falloff * falloff)
+            context.setStrokeColor(red: completion ? 0.06 : 1, green: completion ? 1 : 0.025,
+                                   blue: completion ? 0.20 : 0.09, alpha: 0.20 * falloff * falloff)
             context.setLineWidth(2 * radius)
             context.addPath(rim)
             context.strokePath()
         }
-        context.setStrokeColor(red: 1, green: 0.15, blue: 0.20, alpha: 0.96)
+        context.setStrokeColor(red: completion ? green.red : 1, green: completion ? green.green : 0.15,
+                               blue: completion ? green.blue : 0.20, alpha: 0.96)
         context.setLineWidth(3)
         context.addPath(rim)
         context.strokePath()
-        context.setStrokeColor(red: 1, green: 0.56, blue: 0.51, alpha: 0.82)
+        context.setStrokeColor(red: completion ? 0.72 : 1, green: completion ? 1 : 0.56,
+                               blue: completion ? 0.68 : 0.51, alpha: 0.82)
         context.setLineWidth(1)
         context.addPath(rim)
         context.strokePath()

@@ -32,22 +32,58 @@ private extension DesktopThread {
     }
 }
 
-/// A short read on an existing database. Each statement observes the writer's latest WAL commit.
-private struct ReadOnlyDatabase {
+/// Reuse the page cache on the monitor queue, but never hold a read transaction
+/// between events. A replacement database at the same path needs a new handle.
+private final class ReadOnlyDatabase {
     let url: URL
+    private var connection: OpaquePointer?
+    private var statement: OpaquePointer?
+    private var preparedSQL: String?
+    private var inode: ino_t = 0
+    private(set) var busy = false
+
+    init(url: URL) { self.url = url }
+    deinit { close() }
+
+    private func close() {
+        sqlite3_finalize(statement)
+        statement = nil
+        preparedSQL = nil
+        sqlite3_close(connection)
+        connection = nil
+    }
 
     @discardableResult
-    func query(_ sql: String, _ row: (OpaquePointer) -> Void) -> Bool {
+    func query(_ sql: String, since: Int64?, _ row: (OpaquePointer) -> Void) -> Bool {
+        busy = false
         var file = stat()
         guard lstat(url.path, &file) == 0, file.st_mode & S_IFMT == S_IFREG else { return false }
-        var connection: OpaquePointer?
-        defer { sqlite3_close(connection) }
-        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
-        guard sqlite3_open_v2(url.path, &connection, flags, nil) == SQLITE_OK else { return false }
-        sqlite3_busy_timeout(connection, 25)
-        var statement: OpaquePointer?
-        defer { sqlite3_finalize(statement) }
-        guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        if connection == nil || inode != file.st_ino {
+            close()
+            let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
+            guard sqlite3_open_v2(url.path, &connection, flags, nil) == SQLITE_OK else {
+                sqlite3_close(connection)
+                connection = nil
+                return false
+            }
+            inode = file.st_ino
+            sqlite3_busy_timeout(connection, 25)
+        }
+        defer {
+            let rc = sqlite3_errcode(connection)
+            busy = rc == SQLITE_BUSY || rc == SQLITE_LOCKED
+            // Reset releases the read lock immediately, even after a failed step.
+            sqlite3_reset(statement)
+        }
+        if sql != preparedSQL {
+            sqlite3_finalize(statement)
+            statement = nil
+            preparedSQL = nil
+            guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else { return false }
+            preparedSQL = sql
+        }
+        guard let statement else { return false }
+        if let since, sqlite3_bind_int64(statement, 1, since) != SQLITE_OK { return false }
         var result = sqlite3_step(statement)
         while result == SQLITE_ROW {
             row(statement)
@@ -68,20 +104,31 @@ struct DesktopEvent {
     let time: Date
     let kind: Kind
     var isApproval = false
+    var hostHint: String?
+
+    private static let response = Data(" [AppServerConnection] response_routed ".utf8)
+    private static let turnMethod = Data(" method=turn/".utf8)
+    private static let manager = Data(" [host-app-server-manager] ".utf8)
+    private static let notification = Data(" [desktop-notifications] ".utf8)
 
     // Use only event labels and identifiers. An item finishing is a heartbeat within the turn.
     static func parse(_ bytes: Data) -> DesktopEvent? {
         guard bytes.count > 45 else { return nil }
-        let prefix = String(decoding: bytes.prefix(160), as: UTF8.self)
-        let isResponse = prefix.contains(" [AppServerConnection] response_routed ")
-        let isManager = prefix.contains(" [host-app-server-manager] ")
+        // Reject unrelated RPC traffic before decoding full lines or searching
+        // arbitrary response text for fields.
+        let head = bytes.prefix(160)
+        let isResponse = head.range(of: response) != nil
+        if isResponse && bytes.range(of: turnMethod) == nil { return nil }
+        let isManager = head.range(of: manager) != nil
+        guard isResponse || isManager || head.range(of: notification) != nil else { return nil }
+        let prefix = String(decoding: head, as: UTF8.self)
         let received = prefix.contains(" [desktop-notifications] received ")
         let shown = prefix.contains(" [desktop-notifications] show notification ") ||
                     prefix.contains(" [desktop-notifications] forward show ")
         guard isResponse || isManager || received || shown else { return nil }
         let line = String(decoding: bytes, as: UTF8.self)
         func field(_ key: String) -> String? {
-            guard let pos = line.range(of: " " + key + "=") else { return nil }
+            guard let pos = line.range(of: " " + key + "=", options: .literal) else { return nil }
             return String(line[pos.upperBound...].prefix { !$0.isWhitespace })
         }
         func id(_ key: String) -> String? {
@@ -90,6 +137,7 @@ struct DesktopEvent {
         }
         let kind: Kind
         var isApproval = false
+        var hostHint = field("hostId")
         var thread = id("threadId") ?? id("conversationId")
         var turn = id("turnId") ?? id("latestTurnId")
         if isResponse {
@@ -121,12 +169,14 @@ struct DesktopEvent {
             // Renderer events have conversationId. The notification service may only
             // have a structured ID, including the original thread and turn UUIDs.
             let marker = kind == .waiting ? "async-question-" : "turn-"
-            if thread == nil, let token = field("notificationId"), token.hasPrefix(marker),
+            if let token = field("notificationId"), token.hasPrefix(marker),
                token.utf8.count < 4096,
                let parts = try? JSONSerialization.jsonObject(with: Data(token.dropFirst(marker.count).utf8)) as? [String],
-               parts.count >= 5, UUID(uuidString: parts[3]) != nil, UUID(uuidString: parts[4]) != nil {
+               parts.count >= 5, UUID(uuidString: parts[3]) != nil, UUID(uuidString: parts[4]) != nil,
+               thread == nil || thread == parts[3].lowercased(), turn == nil || turn == parts[4].lowercased() {
                 thread = parts[3].lowercased()
                 turn = parts[4].lowercased()
+                hostHint = parts[2]
             }
         } else if received {
             if prefix.contains("received turn-complete ") { kind = .done }
@@ -142,7 +192,8 @@ struct DesktopEvent {
         } else { return nil }
         guard let thread,
               let time = TimeFormat.parse(String(prefix.prefix { $0 != " " })) else { return nil }
-        return DesktopEvent(thread: thread, turn: turn, time: time, kind: kind, isApproval: isApproval)
+        return DesktopEvent(thread: thread, turn: turn, time: time, kind: kind, isApproval: isApproval,
+                            hostHint: hostHint.flatMap { DesktopThread.isRemoteHost($0) ? $0 : nil })
     }
 }
 
@@ -153,6 +204,7 @@ final class CodexDesktop {
     private let logs: URL
     private var cursors = [URL: LineTail]()
     private var signals = [String: DesktopEvent]()
+    private var phaseStart = [String: Date]()
     private var acknowledgements = [String: Date]()
     private var remote = [String: DesktopThread]()
     private(set) var localThreads = [String: DesktopThread]()
@@ -165,6 +217,17 @@ final class CodexDesktop {
     private var history: URL?
     private var logURLs: [URL] = []
     private var pending = [String: DesktopEvent]()
+    private var databases = [URL: ReadOnlyDatabase]()
+    private(set) var busyFiles = Set<URL>()
+
+    @discardableResult
+    private func read(_ url: URL, since: Int64? = nil, _ sql: String, _ row: (OpaquePointer) -> Void) -> Bool {
+        let db = databases[url] ?? ReadOnlyDatabase(url: url)
+        databases[url] = db
+        let success = db.query(sql, since: since, row)
+        if db.busy { busyFiles.insert(url) }
+        return success
+    }
     private(set) var recentPaths = Set<URL>()
     private(set) var localChanges: [HookEvent] = []
     private(set) var remoteStatuses: [AgentStatus] = []
@@ -178,16 +241,8 @@ final class CodexDesktop {
 
     var roots: [URL] { [home, logs] }
 
-    var watchedFiles: Set<URL> {
-        var result = Set(cursors.keys)
-        let databases = [localState, history, home.appendingPathComponent("sqlite/codex.db"),
-                         home.appendingPathComponent(".codex-global-state.sqlite")]
-        for db in databases.compactMap({ $0 }) {
-            result.insert(db)
-            result.insert(URL(fileURLWithPath: db.path + "-wal"))
-        }
-        return result
-    }
+    private var dbSources = [URL: Source]()
+    var watchedFiles: Set<URL> { Set(dbSources.keys).union(cursors.keys) }
 
     enum Source: Hashable {
         case log(URL), state, history, catalog, activity, versions
@@ -195,6 +250,8 @@ final class CodexDesktop {
 
     // Ignore unrelated Codex files, including SQLite shared-memory lock traffic.
     func source(for url: URL) -> Source? {
+        if let cached = dbSources[url] { return cached }
+        if cursors[url] != nil { return .log(url) }
         let name = url.lastPathComponent
         if name.hasPrefix("codex-desktop-"), name.hasSuffix(".log"), url.path.hasPrefix(logs.path + "/") {
             return .log(url)
@@ -219,6 +276,7 @@ final class CodexDesktop {
     func refresh(now: Date, changed: Set<Source>?) {
         let full = changed == nil
         let changes = changed ?? []
+        busyFiles.removeAll(keepingCapacity: true)
         if full { findSources(now: now) }
         else if changes.contains(.versions) { findLocalDatabases() }
         let updateState = full || changes.contains(.versions) || changes.contains(.state)
@@ -234,12 +292,24 @@ final class CodexDesktop {
         var events: [DesktopEvent] = []
         for url in full ? logURLs : changedLogs {
             var cursor = cursors.removeValue(forKey: url) ?? LineTail()
-            cursor.read(url: url, now: now, limit: 4 << 20) { line in
+            cursor.read(url: url, now: now, limit: 4 << 20, followLog: true) { line in
                 guard let event = DesktopEvent.parse(line), (-60...3600).contains(now.timeIntervalSince(event.time))
                 else { return }
                 events.append(event)
             }
             cursors[url] = cursor
+        }
+        // A reconnected host can publish an active turn before a log entry.
+        // Only a newer start can replace a prior result. Never override a
+        // pending question or a delivery from the current batch.
+        if full || changes.contains(.catalog) {
+            let logged = Set(events.map(\.thread))
+            for event in activeTurns(now: now) where !logged.contains(event.thread) && pending[event.thread] == nil {
+                if let old = signals[event.thread] {
+                    guard event.time > old.time, [.done, .interrupted, .resumeEnd, .failed].contains(old.kind) else { continue }
+                }
+                events.append(event)
+            }
         }
         let observed = Set(events.map(\.thread)).union(signals.keys).union(pending.keys)
             .union(localChanges.compactMap(\.sessionID))
@@ -249,8 +319,7 @@ final class CodexDesktop {
             let activityChanged = full || missing || changes.contains(.activity)
             if activityChanged { activeHosts = activityMap() }
             if catalogChanged {
-                readCatalog(observed: observed)
-                catalogIDs = observed
+                if readCatalog(observed: observed) { catalogIDs = observed }
                 readCompletionEvidence(observed: observed)
             }
             if catalogChanged || activityChanged {
@@ -267,13 +336,26 @@ final class CodexDesktop {
         pending.removeAll(keepingCapacity: true)
         for event in events.sorted(by: { $0.time < $1.time }) {
             guard !local.contains(event.thread) else { continue }
+            if remote[event.thread] == nil, let host = event.hostHint {
+                remote[event.thread] = DesktopThread(hostID: host, title: "")
+            }
             guard remote[event.thread] != nil else {
-                if now.timeIntervalSince(event.time) < 120 { Self.accept(event, into: &pending) }
+                // Keep unclassified events for the same window as startup replay.
+                if now.timeIntervalSince(event.time) <= 3600 { Self.accept(event, into: &pending) }
                 continue
             }
+            let previous = signals[event.thread]
             Self.accept(event, into: &signals)
+            if let next = signals[event.thread], next.time == event.time,
+               next.kind == .start || (next.turn != nil && previous?.turn != nil && next.turn != previous?.turn)
+                || (next.kind == .waiting) != (previous?.kind == .waiting) {
+                // A start followed by progress in the same batch still ends an
+                // earlier click's mute. Repeated heartbeats do not.
+                phaseStart[event.thread] = next.time
+            }
         }
         signals = signals.filter { now.timeIntervalSince($0.value.time) <= 3600 }
+        phaseStart = phaseStart.filter { signals[$0.key] != nil }
         settleRemoteCompletions(now: now)
         acknowledgements = acknowledgements.filter { signals[$0.key]?.time == $0.value }
         remoteStatuses = signals.values.compactMap { event in
@@ -351,6 +433,25 @@ final class CodexDesktop {
         signals[event.thread] = event
     }
 
+    private func activeTurns(now: Date) -> [DesktopEvent] {
+        var events: [DesktopEvent] = []
+        let cutoff = Int64((now.timeIntervalSince1970 - 600) * 1000)
+        let ok = read(home.appendingPathComponent("sqlite/codex.db"), since: cutoff, """
+            SELECT a.thread_id, a.observed_at_ms FROM active_chat_turns a
+            JOIN local_thread_catalog t ON a.thread_id=t.thread_id
+            JOIN local_thread_catalog_hosts h ON h.host_id=t.host_id
+            WHERE a.observed_at_ms >= ?1 AND t.missing_candidate=0
+              AND h.host_kind IN ('remote-control','ssh','wsl')
+              AND COALESCE(t.thread_source,'user') != 'internal'
+            """) { row in
+            guard let id = ReadOnlyDatabase.text(row, 0)?.lowercased(), UUID(uuidString: id) != nil else { return }
+            let time = Date(timeIntervalSince1970: sqlite3_column_double(row, 1) / 1000)
+            guard (-60...600).contains(now.timeIntervalSince(time)) else { return }
+            events.append(DesktopEvent(thread: id, turn: nil, time: time, kind: .start))
+        }
+        return ok ? events : []
+    }
+
     // Capture both tables in one read. An unsupported schema, missing active list or
     // failed query cannot prove that the host finished the turn.
     private func readCompletionEvidence(observed: Set<String>) {
@@ -358,8 +459,7 @@ final class CodexDesktop {
         let candidates = observed.filter { remote[$0] != nil && !local.contains($0) }
         guard !candidates.isEmpty else { return }
         let ids = candidates.map { "'\($0)'" }.joined(separator: ",")
-        let catalog = ReadOnlyDatabase(url: home.appendingPathComponent("sqlite/codex.db"))
-        let ok = catalog.query("""
+        let ok = read(home.appendingPathComponent("sqlite/codex.db"), """
             SELECT t.thread_id, t.source_updated_at FROM local_thread_catalog t
             WHERE t.thread_id IN (\(ids)) AND t.missing_candidate=0 AND t.host_id != 'local'
               AND t.source_updated_at > t.source_recency_at AND t.source_recency_at > 0
@@ -390,8 +490,8 @@ final class CodexDesktop {
     }
 
     func isNewTurn(_ row: AgentStatus, after time: Date) -> Bool {
-        guard let id = row.sessionID, let event = signals[id] else { return false }
-        return event.kind == .start && event.time > time
+        guard row.provider == "codex-remote", let id = row.sessionID, let start = phaseStart[id] else { return false }
+        return start > time
     }
 
     private func findLocalDatabases() {
@@ -406,6 +506,17 @@ final class CodexDesktop {
         }
         localState = latest("state_")
         history = latest("thread_history_")
+        dbSources.removeAll(keepingCapacity: true)
+        func track(_ db: URL?, _ source: Source) {
+            guard let db else { return }
+            dbSources[db] = source
+            dbSources[URL(fileURLWithPath: db.path + "-wal", isDirectory: false)] = source
+        }
+        track(localState, .state)
+        track(history, .history)
+        track(home.appendingPathComponent("sqlite/codex.db", isDirectory: false), .catalog)
+        track(home.appendingPathComponent(".codex-global-state.sqlite", isDirectory: false), .activity)
+        databases = databases.filter { dbSources[$0.key] != nil }
     }
 
     private func findSources(now: Date) {
@@ -432,9 +543,9 @@ final class CodexDesktop {
 
     // An unavailable or unrecognized snapshot cannot establish that a turn ended.
     private func activityMap() -> [String: String]? {
-        let db = ReadOnlyDatabase(url: home.appendingPathComponent(".codex-global-state.sqlite"))
         var result: [String: String]?
-        let read = db.query("SELECT value FROM settings WHERE key='thread-user-activity-times-v1'") { row in
+        let success = read(home.appendingPathComponent(".codex-global-state.sqlite"),
+                           "SELECT value FROM settings WHERE key='thread-user-activity-times-v1'") { row in
             guard let text = ReadOnlyDatabase.text(row, 0),
                   let map = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return }
             var hosts = [String: String]()
@@ -447,15 +558,15 @@ final class CodexDesktop {
             }
             result = hosts
         }
-        return read ? result : nil
+        return success ? result : nil
     }
 
-    private func readCatalog(observed: Set<String>) {
+    private func readCatalog(observed: Set<String>) -> Bool {
         var found = [String: DesktopThread]()
         var here = Set<String>()
         // All observed IDs passed UUID validation at the desktop log or state reader.
         let ids = observed.map { "'\($0)'" }.joined(separator: ",")
-        ReadOnlyDatabase(url: home.appendingPathComponent("sqlite/codex.db")).query("""
+        let success = read(home.appendingPathComponent("sqlite/codex.db"), """
             SELECT t.thread_id,h.host_kind,t.display_title,t.host_id
             FROM local_thread_catalog t JOIN local_thread_catalog_hosts h ON h.host_id=t.host_id
             WHERE t.thread_id IN (\(ids)) AND t.missing_candidate=0 AND h.host_kind IN ('local','remote-control','ssh','wsl')
@@ -469,38 +580,46 @@ final class CodexDesktop {
                 localThreads[id] = thread
             } else { found[id] = thread }
         }
+        guard success else { return false }
         remote.merge(found) { _, new in new }
         local.formUnion(here)
         remote = remote.filter { observed.contains($0.key) }
         localThreads = localThreads.filter { observed.contains($0.key) }
         local.formIntersection(observed)
+        return true
     }
 
     private func readState(now: Date) {
-        recentPaths.removeAll(keepingCapacity: true)
-        known.removeAll(keepingCapacity: true)
-        guard let localState else { return }
-        let cutoff = Int(now.timeIntervalSince1970) - 3700
-        ReadOnlyDatabase(url: localState).query("""
-            SELECT id,rollout_path,cwd FROM threads WHERE archived=0 AND updated_at >= \(cutoff)
+        guard let localState else { recentPaths.removeAll(); known.removeAll(); return }
+        var current = [String: String]()
+        var paths = Set<URL>()
+        let cutoff = Int64(now.timeIntervalSince1970) - 3700
+        // Keep the range scan on updated_at. A plain archived=0 makes SQLite
+        // walk every unarchived conversation and sort them on every write.
+        let success = read(localState, since: cutoff, """
+            SELECT id,rollout_path,cwd FROM threads WHERE COALESCE(archived,1)=0 AND updated_at >= ?1
             AND COALESCE(thread_source,'user')='user' ORDER BY updated_at DESC LIMIT 128
             """) { row in
             guard let id = ReadOnlyDatabase.text(row, 0), UUID(uuidString: id) != nil else { return }
-            known[id] = ReadOnlyDatabase.text(row, 2) ?? ""
+            current[id] = ReadOnlyDatabase.text(row, 2) ?? ""
             guard let file = ReadOnlyDatabase.text(row, 1), file.hasPrefix("/") else { return }
-            let input = URL(fileURLWithPath: file)
+            let input = URL(fileURLWithPath: file, isDirectory: false)
+            if recentPaths.contains(input) { paths.insert(input); return }
             let url = ActivityStore.physicalRoot(input.deletingLastPathComponent()).appendingPathComponent(input.lastPathComponent)
             if url.path.hasPrefix(sessions.path + "/"), url.lastPathComponent.hasPrefix("rollout-"),
-               url.pathExtension == "jsonl" { recentPaths.insert(url) }
+               url.pathExtension == "jsonl" { paths.insert(url) }
         }
+        guard success else { return }
+        recentPaths = paths
+        known = current
         local.formUnion(known.keys)
     }
 
     private func readHistory(now: Date) {
-        localChanges.removeAll(keepingCapacity: true)
-        guard let history, !known.isEmpty else { return }
+        guard let history, !known.isEmpty else { localChanges.removeAll(); return }
+        var latest = [HookEvent]()
         let ids = known.keys.map { "'\($0)'" }.joined(separator: ",")
-        ReadOnlyDatabase(url: history).query("""
+        let success = read(history, """
             SELECT thread_id,status,started_at,completed_at FROM thread_turns t WHERE thread_id IN (\(ids))
             AND rollout_ordinal=(SELECT MAX(rollout_ordinal) FROM thread_turns WHERE thread_id=t.thread_id)
             """) { row in
@@ -515,8 +634,9 @@ final class CodexDesktop {
             }
             let time = Date(timeIntervalSince1970: sqlite3_column_double(row, event == "UserPromptSubmit" ? 2 : 3))
             guard (-60...3600).contains(now.timeIntervalSince(time)) else { return }
-            localChanges.append(HookEvent(provider: "codex", loggedAt: time, eventName: event,
+            latest.append(HookEvent(provider: "codex", loggedAt: time, eventName: event,
                                           raw: [:], sessionID: id, cwd: cwd))
         }
+        if success { localChanges = latest }
     }
 }

@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let updates = AppUpdates()
     private let defaults = UserDefaults.standard
     private var snapshot = MonitorSnapshot.empty()
+    private var completions = CompletionPulse()
     private var boards: [SessionGroup: DotBoard] = [:]
     private var preview: (group: SessionGroup, colors: [Signal])?
     private var requested: Int {
@@ -22,8 +23,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var readingLoginStatus = false
     private var asleep = false
     private lazy var monitor = ActivityMonitor { [weak self] result in
-        self?.snapshot = result
-        self?.render()
+        guard let self else { return }
+        let pulse = completions.consume(result)
+        snapshot = result
+        render()
+        if pulse && moving { indicator.flashCompletion() }
     }
 
     private var placement: Placement {
@@ -85,6 +89,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         render()
     }
 
+    private var moving: Bool {
+        !asleep && !defaults.bool(forKey: "static") &&
+            !ProcessInfo.processInfo.isLowPowerModeEnabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
     @objc private func render() {
         var content: [SessionGroup: Indicator.Content] = [:]
         for group in placement.groups {
@@ -100,8 +109,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let heading = group == .all ? "NotchPulse" : "NotchPulse · " + group.rawValue
             content[group] = Indicator.Content(signals: signals, detail: heading + "\n" + detail)
         }
-        let moving = !asleep && !defaults.bool(forKey: "static") &&
-            !ProcessInfo.processInfo.isLowPowerModeEnabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         indicator.show(content, pixels: pixels, direction: direction, animate: moving)
     }
 
@@ -109,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         previewEnd?.cancel()
         preview = (group, signals)
         render()
+        if signals == [.done] && moving { indicator.flashCompletion() }
         let end = DispatchWorkItem { [weak self] in self?.preview = nil; self?.render() }
         previewEnd = end
         DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: end)

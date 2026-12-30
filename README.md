@@ -41,6 +41,10 @@ Three lights stack on each side by default. A fourth session adds another column
 
 **Opening a Codex session resets its light.** When macOS hands off the link, that slot returns to a thin gray line unless another session needs it. Other lights stay in place. A new question, a change in status or a new turn can light it again. Option-clicking to reveal a folder leaves the status alone.
 
+**A task finishing flashes the entire notch green once.** The light fades in under a second and the completed bar stays green. Existing results stay quiet when the app starts. Try **Preview Signals → Done**.
+
+![The remote bar changes from amber to green. A brief green glow follows the notch and fades away.](docs/assets/completion.gif)
+
 **When any bar turns red, a soft red light follows both sides and the bottom of the notch.** The rim slowly brightens and dims until the last red bar clears. The bar stays steady for a question or approval and blinks twice for an error. Try **Preview Signals → Waiting for input** to see it for three seconds.
 
 The amber glow stays close to the working bar. Low Power Mode, Reduce Motion and turning off **Indicator → Animate** keep the lights steady. NotchPulse listens for file changes instead of polling on a timer.

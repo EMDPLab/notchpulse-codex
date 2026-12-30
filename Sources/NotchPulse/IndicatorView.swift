@@ -217,7 +217,10 @@ final class IndicatorView: NSView {
         pulse.duration = cycle.duration
         for animation in [cycle, pulse] {
             animation.repeatCount = .infinity
-            animation.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 24, preferred: 20)
+            // Slow ambient changes need fewer frames than the short double blink.
+            animation.preferredFrameRateRange = signal == .working
+                ? CAFrameRateRange(minimum: 6, maximum: 12, preferred: 10)
+                : CAFrameRateRange(minimum: 10, maximum: 20, preferred: 16)
         }
         lamp.add(cycle, forKey: "activity")
         glow.add(pulse, forKey: "reflection")
@@ -235,6 +238,7 @@ final class Indicator {
     private var backingPanel: NSPanel?
     private var backingOutline: NotchOutline?
     private var halo: CALayer?
+    private var completion: CALayer?
     private var item: NSStatusItem?
     private var placement = Placement.split
     private var grids: [SessionGroup: BarLayout] = [:]
@@ -278,6 +282,12 @@ final class Indicator {
         light.contentsScale = screen.backingScaleFactor
         light.isHidden = true
         shape.addSublayer(light)
+        let flash = CALayer()
+        flash.frame = surface.bounds
+        flash.contentsScale = screen.backingScaleFactor
+        flash.opacity = 0
+        shape.addSublayer(flash)
+        completion = flash
         backingOutline = outline
         halo = light
         surface.layer = shape
@@ -311,8 +321,27 @@ final class Indicator {
         breathe.autoreverses = true
         breathe.repeatCount = .infinity
         breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        breathe.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 24, preferred: 20)
+        breathe.preferredFrameRateRange = CAFrameRateRange(minimum: 6, maximum: 12, preferred: 10)
         halo.add(breathe, forKey: "breathe")
+    }
+
+    /// The model layer stays transparent. Core Animation drops the transient
+    /// opacity animation automatically, leaving the bars and any red alert intact.
+    func flashCompletion() {
+        guard let completion, let backingOutline else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if completion.contents == nil {
+            completion.contents = backingOutline.completionHalo(scale: completion.contentsScale)
+        }
+        let flash = CAKeyframeAnimation(keyPath: "opacity")
+        flash.values = [0, 1, 0.86, 0]
+        flash.keyTimes = [0, 0.16, 0.32, 1]
+        flash.duration = 0.85
+        flash.timingFunctions = [.init(name: .easeOut), .init(name: .easeInEaseOut), .init(name: .easeOut)]
+        flash.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 24, preferred: 20)
+        completion.add(flash, forKey: "finished")
     }
 
     func position(_ placement: Placement) {
@@ -322,6 +351,7 @@ final class Indicator {
         backingPanel = nil
         backingOutline = nil
         halo = nil
+        completion = nil
         for panel in panels.values { panel.orderOut(nil) }
         for view in views.values { view.removeFromSuperview() }
         views.removeAll()
@@ -401,6 +431,7 @@ final class Indicator {
         }
         grids = next
         let alert = content.values.contains { $0.signals.contains(where: \.isRedAlert) }
+        if !animate || (alert && halo?.isHidden == true) { completion?.removeAnimation(forKey: "finished") }
         showRedAlert(alert, animate: animate)
         for (group, display) in content {
             guard let grid = grids[group] else { continue }

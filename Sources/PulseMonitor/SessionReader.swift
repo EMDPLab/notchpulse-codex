@@ -162,35 +162,55 @@ struct LineTail {
     private var inode: ino_t = 0
     private var partial = Data()
     private var skipping = false
+    private var logHandle: FileHandle?
+    private var boundary = Data()
     private(set) var touched = Date.distantPast
 
-    mutating func read(url: URL, now: Date, limit: Int, header: Bool = false,
+    mutating func read(url: URL, now: Date, limit: Int, header: Bool = false, followLog: Bool = false,
                        reset: () -> Void = {}, consume: (Data) -> Void) {
-        let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { return }
-        defer { close(fd) }
         var st = stat()
-        guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG,
+        let file: FileHandle
+        if let logHandle, lstat(url.path, &st) == 0, st.st_ino == inode {
+            file = logHandle
+        } else {
+            let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+            guard fd >= 0 else { logHandle = nil; return }
+            file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            guard fstat(fd, &st) == 0 else { return }
+        }
+        guard st.st_mode & S_IFMT == S_IFREG,
               now.timeIntervalSince1970 - Double(st.st_mtimespec.tv_sec) < 3700 else { return }
         if st.st_ino != inode || st.st_size < offset {
             self = LineTail()
             inode = st.st_ino
             reset()
         }
-        if st.st_size == offset { return }
-        touched = now
-        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        if followLog { logHandle = file }
+        if st.st_size == offset && boundary.isEmpty { return }
         if st.st_size - offset > limit {
             if offset == 0, header, let head = try? file.read(upToCount: 256 * 1024),
                let end = head.firstIndex(of: 10) { consume(head[..<end]) }
             offset = st.st_size - Int64(limit)
+            boundary.removeAll()
             partial.removeAll()
             skipping = true
         }
-        guard (try? file.seek(toOffset: UInt64(offset))) != nil,
-              let data = try? file.read(upToCount: Int(st.st_size - offset)) else { return }
-        offset += Int64(data.count)
-        partial.append(data)
+        // Desktop can truncate and rewrite a log between notifications. Verify
+        // the previous boundary in the same read, even if the new log is longer.
+        let start = offset - Int64(boundary.count)
+        guard (try? file.seek(toOffset: UInt64(start))) != nil,
+              let data = try? file.read(upToCount: Int(st.st_size - start)) else { return }
+        if !boundary.isEmpty && !data.starts(with: boundary) {
+            self = LineTail()
+            reset()
+            read(url: url, now: now, limit: limit, header: header, followLog: followLog, reset: reset, consume: consume)
+            return
+        }
+        guard data.count > boundary.count else { return }
+        touched = now
+        offset = start + Int64(data.count)
+        partial.append(data.dropFirst(boundary.count))
+        if followLog { boundary = Data(data.suffix(256)) }
         var begin = partial.startIndex
         while let end = partial[begin...].firstIndex(of: 10) {
             if !skipping, end > begin { consume(partial[begin..<end]) }

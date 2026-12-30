@@ -14,6 +14,7 @@ final class ActivityStore {
     private let approvalRoot: URL
     private var opened = [String: (signal: Signal, time: Date)]()
     private(set) var nextDeadline: Date?
+    var busyFiles: Set<URL> { desktop.busyFiles }
 
     // FSEvents and directory enumeration report physical paths, including /private/var.
     static func physicalRoot(_ url: URL) -> URL {
@@ -55,8 +56,18 @@ final class ActivityStore {
     }
 
     func watches(_ url: URL) -> Bool {
-        classify(url) != nil || desktop.source(for: url) != nil ||
+        desktop.source(for: url) != nil || classify(url) != nil ||
             (!engine.codexApprovals.isEmpty && isApprovalLog(url))
+    }
+
+    func watches(path: String) -> Bool {
+        if path.hasSuffix(".jsonl") { return true }
+        if path.hasSuffix(".log") { return path.contains("/codex-desktop-") }
+        guard path.hasSuffix(".db") || path.hasSuffix(".sqlite") ||
+            path.hasSuffix("-wal") || path.hasSuffix("-journal") else { return false }
+        return path.contains("/state_") || path.contains("/thread_history_") ||
+            path.contains("/sqlite/codex.db") || path.contains("/.codex-global-state.sqlite") ||
+            (!engine.codexApprovals.isEmpty && path.contains("/logs_"))
     }
 
     func classify(_ url: URL) -> Input? {
@@ -202,6 +213,8 @@ public final class ActivityMonitor {
     private let store: ActivityStore
     private var stream: FSEventStreamRef?
     private var timer: DispatchSourceTimer?
+    private var retry: DispatchWorkItem?
+    private var blocked = Set<URL>()
     private lazy var changes = ChangeWatch(queue: queue) { [weak self] urls in
         self?.refreshOnQueue(changed: urls)
     }
@@ -267,6 +280,9 @@ public final class ActivityMonitor {
         queue.sync {
             running = false
             changes.stop()
+            retry?.cancel()
+            retry = nil
+            blocked.removeAll()
             scheduled = nil
             previous = nil
             timer?.cancel()
@@ -280,11 +296,27 @@ public final class ActivityMonitor {
         }
     }
 
-    private func refreshOnQueue(changed: Set<URL> = [], force: Bool = false) {
+    private func refreshOnQueue(changed: Set<URL> = [], force: Bool = false, attempt: Int = 0) {
         guard running else { return }
         let result = store.refresh(changed: changed, forceScan: force)
         if force || !changed.isEmpty {
             changes.sync(store.watchedFiles, changed: changed, full: force)
+        }
+        // A short writer lock can outlive the last notification. Retry just those
+        // databases, with a hard limit so a locked source cannot start polling.
+        if !store.busyFiles.isEmpty && attempt < 3 {
+            blocked.formUnion(store.busyFiles)
+            if retry == nil {
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, self.running else { return }
+                    self.retry = nil
+                    let files = self.blocked
+                    self.blocked.removeAll()
+                    self.refreshOnQueue(changed: files, attempt: attempt + 1)
+                }
+                retry = work
+                queue.asyncAfter(deadline: .now() + .milliseconds([60, 240, 960][attempt]), execute: work)
+            }
         }
         if scheduled != store.nextDeadline {
             scheduled = store.nextDeadline
@@ -325,11 +357,15 @@ public final class ActivityMonitor {
             for i in 0..<count {
                 if flags[i] & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 { dropped = true }
                 guard i < names.count else { continue }
-                let url = URL(fileURLWithPath: names[i])
+                let path = names[i]
+                // The Codex tree also contains high-volume diagnostics, unrelated
+                // SQLite files and lock traffic. Reject them before building URLs.
+                guard monitor.store.watches(path: path) else { continue }
+                let url = URL(fileURLWithPath: path, isDirectory: false)
                 if monitor.store.watches(url) { targets.insert(url) }
             }
             if dropped { monitor.refreshOnQueue(force: true) }
-            else { monitor.changes.enqueue(targets) }
+            else { monitor.changes.directoryChanged(targets) }
         }, &context, store.roots as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
         0.08, FSEventStreamCreateFlags(flags)) else { return }
         FSEventStreamSetDispatchQueue(watcher, queue)
