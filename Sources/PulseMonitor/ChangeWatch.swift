@@ -9,6 +9,25 @@ final class ChangeWatch {
     private var known = Set<URL>()
     private var pending = Set<URL>()
     private var batch: DispatchWorkItem?
+    private var cadence = WriteCadence()
+    private var delivered = [URL: FileStamp]()
+
+    // Directory and descriptor notifications often describe the same physical write.
+    private struct FileStamp: Equatable {
+        let inode: ino_t
+        let size: off_t
+        let seconds: Int
+        let nanos: Int
+
+        init?(_ url: URL) {
+            var s = stat()
+            guard lstat(url.path, &s) == 0, s.st_mode & S_IFMT == S_IFREG else { return nil }
+            inode = s.st_ino
+            size = s.st_size
+            seconds = s.st_mtimespec.tv_sec
+            nanos = s.st_mtimespec.tv_nsec
+        }
+    }
 
     init(queue: DispatchQueue, deliver: @escaping (Set<URL>) -> Void) {
         self.queue = queue
@@ -16,7 +35,11 @@ final class ChangeWatch {
     }
 
     func sync(_ desired: Set<URL>, changed: Set<URL>, full: Bool) {
-        for url in known.subtracting(desired) { files.removeValue(forKey: url)?.cancel() }
+        for url in known.subtracting(desired) {
+            files.removeValue(forKey: url)?.cancel()
+            delivered.removeValue(forKey: url)
+        }
+        if full { delivered.removeAll(keepingCapacity: true) }
         let added = full ? desired : desired.subtracting(known).union(changed.intersection(desired))
         known = desired
         for url in added where files[url] == nil {
@@ -45,13 +68,22 @@ final class ChangeWatch {
         guard batch == nil, !pending.isEmpty else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            let paths = self.pending
-            self.pending.removeAll(keepingCapacity: true)
             self.batch = nil
-            if !paths.isEmpty { self.deliver(paths) }
+            var changed = Set<URL>()
+            for url in self.pending {
+                // Capture before reading so an append during the read is never lost.
+                let stamp = FileStamp(url)
+                if stamp == nil || stamp != self.delivered[url] { changed.insert(url) }
+                if self.known.contains(url) { self.delivered[url] = stamp }
+            }
+            self.pending.removeAll(keepingCapacity: true)
+            guard !changed.isEmpty else { return }
+            self.cadence.recordRead(at: ProcessInfo.processInfo.systemUptime)
+            self.deliver(changed)
         }
         batch = work
-        queue.asyncAfter(deadline: .now() + .milliseconds(350), execute: work)
+        let delay = cadence.delay(at: ProcessInfo.processInfo.systemUptime)
+        queue.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     func stop() {
@@ -61,5 +93,25 @@ final class ChangeWatch {
         for f in files.values { f.cancel() }
         files.removeAll()
         known.removeAll()
+        delivered.removeAll()
+        cadence = WriteCadence()
+    }
+}
+
+/// A short coalescing window for a first event, then bounded reads for streaming
+/// output. This never schedules work by itself or pushes a pending deadline back.
+struct WriteCadence {
+    private var last = -Double.infinity
+    private var start = -Double.infinity
+
+    mutating func recordRead(at time: TimeInterval) {
+        if time - last >= 0.35 { start = time }
+        last = time
+    }
+
+    func delay(at time: TimeInterval) -> TimeInterval {
+        let gap = time - last
+        let interval = time - start >= 1 ? 0.18 : 0.06
+        return max(0.012, interval - gap)
     }
 }

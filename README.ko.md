@@ -13,6 +13,8 @@
 
 원하는 쪽을 클릭한 뒤 목록에서 대화 제목을 선택하면 해당 Codex 대화가 열립니다. 막대 사이의 빈틈과 화면 맨 위까지 클릭할 수 있습니다.
 
+**노치 양옆에 마우스를 올리면** 막대 번호별로 세션 이름과 상태가 보입니다. 에이전트가 알려 준 내용에 따라 답변 요청, 명령 실행 승인, 파일 변경 승인, 계획 검토를 구분합니다. **Indicator → Hover Preview**에서 끌 수 있습니다.
+
 **처음이신가요?** 이 Mac의 작업은 자동으로 감지합니다. 원격 작업은 ChatGPT 데스크톱 앱에서 컴퓨터를 먼저 연결하세요.
 
 [설치와 첫 실행](docs/GETTING_STARTED.ko.md#install) · [로컬 테스트](docs/GETTING_STARTED.ko.md#local) · [다른 컴퓨터 연결](docs/GETTING_STARTED.ko.md#remote) · [SSH](docs/GETTING_STARTED.ko.md#ssh) · [문제 해결](docs/GETTING_STARTED.ko.md#help)

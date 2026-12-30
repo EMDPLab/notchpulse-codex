@@ -67,6 +67,7 @@ struct DesktopEvent {
     let turn: String?
     let time: Date
     let kind: Kind
+    var isApproval = false
 
     // Use only event labels and identifiers. An item finishing is a heartbeat within the turn.
     static func parse(_ bytes: Data) -> DesktopEvent? {
@@ -88,6 +89,7 @@ struct DesktopEvent {
             return value.lowercased()
         }
         let kind: Kind
+        var isApproval = false
         var thread = id("threadId") ?? id("conversationId")
         var turn = id("turnId") ?? id("latestTurnId")
         if isResponse {
@@ -112,7 +114,8 @@ struct DesktopEvent {
             case "turn-complete": kind = .done
             case "turn-interrupted": kind = .interrupted
             case "turn-failed": kind = .failed
-            case "question", "request-user-input", "approval-request", "approval": kind = .waiting
+            case "question", "request-user-input": kind = .waiting
+            case "approval-request", "approval": kind = .waiting; isApproval = true
             default: return nil
             }
             // Renderer events have conversationId. The notification service may only
@@ -132,13 +135,14 @@ struct DesktopEvent {
             else if prefix.contains("received approval-request ") || prefix.contains("received request-user-input ") ||
                     prefix.contains("received question ") {
                 kind = .waiting
+                isApproval = prefix.contains("received approval-request ")
             } else if prefix.contains("received user-input-response ") || prefix.contains("received approval-resolved ") {
                 kind = .reply
             } else { return nil }
         } else { return nil }
         guard let thread,
               let time = TimeFormat.parse(String(prefix.prefix { $0 != " " })) else { return nil }
-        return DesktopEvent(thread: thread, turn: turn, time: time, kind: kind)
+        return DesktopEvent(thread: thread, turn: turn, time: time, kind: kind, isApproval: isApproval)
     }
 }
 
@@ -286,8 +290,9 @@ final class CodexDesktop {
             case .interrupted, .resumeEnd: return nil
             }
             let label = thread.title.isEmpty ? String(event.thread.prefix(8)) : thread.title
+            let eventName = event.kind == .waiting ? (event.isApproval ? "PermissionRequest" : "Question") : "DesktopTurn"
             var status = AgentStatus(provider: "codex-remote", agentID: "codex-remote:session:" + event.thread,
-                                     displayName: label, mode: mode, updatedAt: event.time, eventName: "DesktopTurn",
+                                     displayName: label, mode: mode, updatedAt: event.time, eventName: eventName,
                                      sessionID: event.thread, origin: "Codex Remote")
             status.desktopThread = thread
             return status
@@ -323,7 +328,7 @@ final class CodexDesktop {
             // user is deciding. Neither is an answer, even if both occur in one poll.
             if old.kind == .waiting && event.kind == .progress && !differentTurn {
                 signals[event.thread] = DesktopEvent(thread: event.thread, turn: old.turn ?? event.turn,
-                                                      time: event.time, kind: .waiting)
+                                                      time: event.time, kind: .waiting, isApproval: old.isApproval)
                 return
             }
             if event.kind == .reply {
@@ -335,7 +340,7 @@ final class CodexDesktop {
             }
             if event.kind == .waiting && event.turn == nil && [.start, .progress, .waiting].contains(old.kind) {
                 signals[event.thread] = DesktopEvent(thread: event.thread, turn: old.turn,
-                                                      time: event.time, kind: .waiting)
+                                                      time: event.time, kind: .waiting, isApproval: event.isApproval)
                 return
             }
         }

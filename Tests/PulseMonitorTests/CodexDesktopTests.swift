@@ -533,4 +533,24 @@ final class CodexDesktopTests: XCTestCase {
         try emit("[desktop-notifications] received turn-complete conversationId=\(id) turnId=\(turn)", 1)
         wait(for: [result], timeout: 4)
     }
+
+    func testRemoteHoverDistinguishesApprovalFromQuestionThroughProgress() throws {
+        func preview(_ time: Double) -> HoverSummary {
+            var board = DotBoard()
+            board.update(store.refresh(now: now + time), requested: 0, pixels: 10, group: .remote)
+            return HoverSummary(group: .remote, board: board)
+        }
+        try start(remoteID)
+        try emit("[desktop-notifications] received approval-request conversationId=\(remoteID) turnId=\(turn)", 1)
+        try heartbeat(remoteID, 2)
+        XCTAssertEqual(preview(3).rows.first?.reason, "Approval needed")
+        try reply(4)
+        try question(5)
+        try heartbeat(remoteID, 6)
+        XCTAssertEqual(preview(7).rows.first?.reason, "Answer needed")
+        try emit("[desktop-notifications] show notification conversationId=\(remoteID) kind=approval", 8)
+        XCTAssertEqual(preview(9).rows.first?.reason, "Approval needed")
+        try reply(10)
+        XCTAssertEqual(preview(11).rows.first?.signal, .working)
+    }
 }

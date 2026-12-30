@@ -8,6 +8,10 @@ Small, rounded status lights extend directly from the Mac camera notch. Each bar
 
 **Local sessions appear on the left and Codex Remote sessions on the right.** The same colors mean the same states on both sides. Click either side for its session list, or hover for numbered labels. **Clear Completed** and signal previews apply to that side. Size, layout and animation settings apply to both.
 
+Hold the pointer over a group for about a tenth of a second. **Hover Preview** shows up to six sessions. Numbers and colors match the bars. Each title comes from the conversation or falls back to the project name or a short identifier. Questions, command approvals, file changes and plan reviews get separate labels where available. The preview updates in place. Click to open the normal menu or move away to dismiss it. Turn off **Indicator → Hover Preview** before sharing your screen if titles are private.
+
+![Sample sessions showing a command approval and a finished task](assets/hover.png)
+
 Three lights stack vertically on each side by default. On a 2× Retina display, each rounded tip reaches 5 points beyond the camera’s safe area. The black background extends about 8 points. A second column fits inside the same click target. Move the pointer to the top edge of the screen above the bars and click to open the menu. Hovering highlights the button. The gaps between the bars and the space on either side respond to clicks too.
 
 Read each column from top to bottom, starting on the left. Choose **Bars → Horizontal** to read left to right across rows, or **Bars → Vertical** to return to the compact layout. The app remembers your choice. Hover over the bars to see the numbered sessions. The numbers match the bar positions.
@@ -44,7 +48,7 @@ Codex and Claude Code work immediately when they write local session events. Not
 
 A remote question or approval notification turns its light steady red. Background progress leaves the light red. A successful message sent into that same turn (`turn/steer`) counts as a reply and restores amber. A new turn, completion, failure or interruption also clears the pending question. If Codex Desktop omits the notification, the app cannot detect the question.
 
-After the initial scan, NotchPulse watches for changed sessions, desktop logs and databases. It groups writes that arrive within 350 ms. Expiry uses cached timestamps. **Refresh Sessions** requests a fresh scan. Remote completion notifications turn the bar green. When the notification is missing, NotchPulse also checks the synced thread update and two desktop activity lists. A newer update and absence from both lists for the end check let the app infer completion after a six-second grace period. If there is insufficient evidence, the working bar expires after ten minutes of silence. Long silent tasks can therefore disappear until the next event.
+After the initial scan, NotchPulse watches for changed sessions, desktop logs and databases. The first write after a pause gets a short delay to combine related events. During continuous output, it groups more writes to limit disk reads. Expiry uses cached timestamps. **Refresh Sessions** requests a fresh scan. Remote completion notifications turn the bar green. When the notification is missing, NotchPulse also checks the synced thread update and two desktop activity lists. A newer update and absence from both lists for the end check let the app infer completion after a six-second grace period. If there is insufficient evidence, the working bar expires after ten minutes of silence. Long silent tasks can therefore disappear until the next event.
 
 Some agent versions omit permission dialogs, interruptions or errors from session files. For more complete event coverage, choose **Agent Hooks** and select the relevant agent. OpenCode 2 and Antigravity require hooks. New Codex hooks need approval in Codex via `/hooks`. An agent may need a new session before its settings take effect.
 

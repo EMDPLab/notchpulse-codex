@@ -312,7 +312,10 @@ public final class ActivityMonitor {
     private func watch() {
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                            retain: nil, release: nil, copyDescription: nil)
-        let flags = kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents
+        // Deliver the first file after an idle period immediately. Subsequent
+        // directory events also cover new logs, rotations and atomic replacements.
+        let flags = kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents |
+                    kFSEventStreamCreateFlagNoDefer
         guard let watcher = FSEventStreamCreate(nil, { _, info, count, raw, flags, _ in
             guard let info else { return }
             let monitor = Unmanaged<ActivityMonitor>.fromOpaque(info).takeUnretainedValue()
@@ -328,7 +331,7 @@ public final class ActivityMonitor {
             if dropped { monitor.refreshOnQueue(force: true) }
             else { monitor.changes.enqueue(targets) }
         }, &context, store.roots as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-        0.30, FSEventStreamCreateFlags(flags)) else { return }
+        0.08, FSEventStreamCreateFlags(flags)) else { return }
         FSEventStreamSetDispatchQueue(watcher, queue)
         if FSEventStreamStart(watcher) { stream = watcher }
         else {

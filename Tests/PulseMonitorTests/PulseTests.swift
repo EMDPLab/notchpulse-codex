@@ -336,4 +336,15 @@ final class PulseTests: XCTestCase {
         defer { monitor.stop() }
         wait(for: [green, idle], timeout: 4, enforceOrder: true)
     }
+
+    func testApprovalPreviewDoesNotNeedTheCommandOrFileContents() throws {
+        for (offset, kind) in ["exec_approval_request", "apply_patch_approval_request"].enumerated() {
+            try codexEvent("task_started", Double(3 * offset))
+            try codexEvent(kind, Double(3 * offset + 1))
+            var board = DotBoard()
+            board.update(store.refresh(now: now + Double(3 * offset + 2)), requested: 0, pixels: 10)
+            XCTAssertEqual(HoverSummary(group: .local, board: board).rows.first?.reason,
+                           offset == 0 ? "Approve command" : "Approve file changes")
+        }
+    }
 }

@@ -51,7 +51,8 @@ struct SessionReader {
                 case "task_complete", "turn_complete", "turn_completed": name = "Stop"
                 case "turn_aborted", "task_aborted": name = "Interrupt"
                 case "turn_failed", "task_failed": name = "StopFailure"
-                case "exec_approval_request", "apply_patch_approval_request": name = "PermissionRequest"
+                case "exec_approval_request": name = "PermissionRequest"; tool = "exec_command"
+                case "apply_patch_approval_request": name = "PermissionRequest"; tool = "apply_patch"
                 case "request_user_input": name = "PreToolUse"; tool = "request_user_input"
                 case "user_input_response": name = "PostToolUse"; tool = "request_user_input"
                 default: break

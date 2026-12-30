@@ -13,6 +13,8 @@
 
 Click either side, then select a conversation to open it in Codex. You can aim for the top edge of the screen, including the gaps between the lights.
 
+**Hover over either side** to see session names and why a bar is red. The preview distinguishes questions, approval requests and plan reviews when the agent supplies that information. Turn it off under **Indicator → Hover Preview**.
+
 **First time here?** Local tasks appear automatically. For remote tasks, connect the computers in the ChatGPT desktop app first.
 
 [Install](docs/GETTING_STARTED.md#install) · [Test locally](docs/GETTING_STARTED.md#local) · [Pair another computer](docs/GETTING_STARTED.md#remote) · [SSH](docs/GETTING_STARTED.md#ssh) · [Troubleshooting](docs/GETTING_STARTED.md#help)

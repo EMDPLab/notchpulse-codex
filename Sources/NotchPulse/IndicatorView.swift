@@ -43,6 +43,7 @@ final class IndicatorView: NSView {
         }
     }
     var onClick: (() -> Void)?
+    var onHover: ((Bool) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -110,15 +111,27 @@ final class IndicatorView: NSView {
 
     override func viewDidChangeBackingProperties() { needsLayout = true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseEntered(with event: NSEvent) { highlight.isHidden = false }
-    override func mouseExited(with event: NSEvent) { highlight.isHidden = true }
+    override func mouseEntered(with event: NSEvent) {
+        highlight.isHidden = false
+        onHover?(true)
+    }
+    override func mouseExited(with event: NSEvent) {
+        highlight.isHidden = true
+        onHover?(false)
+    }
 
     // A slow first menu build can otherwise consume the release as a dismissal.
-    override func mouseDown(with event: NSEvent) {}
-    override func rightMouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) {
+        onHover?(false)
+        highlight.isHidden = false
+    }
+    override func rightMouseDown(with event: NSEvent) { mouseDown(with: event) }
     override func mouseUp(with event: NSEvent) {
         // AppKit routes the release to the original view. Allow a small slip at the edges.
-        guard bounds.insetBy(dx: -4, dy: -4).contains(convert(event.locationInWindow, from: nil)) else { return }
+        guard bounds.insetBy(dx: -4, dy: -4).contains(convert(event.locationInWindow, from: nil)) else {
+            highlight.isHidden = true
+            return
+        }
         onClick?()
         // A menu can consume the exit event while it tracks the pointer.
         if let window {
@@ -133,7 +146,7 @@ final class IndicatorView: NSView {
             self.grid = grid
             needsLayout = true
         }
-        if toolTip != detail { toolTip = detail; setAccessibilityLabel(detail) }
+        if accessibilityLabel() != detail { setAccessibilityLabel(detail) }
         guard signals != rendered || animate != animating else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -221,6 +234,7 @@ final class Indicator {
     private var placement = Placement.split
     private var grids: [SessionGroup: BarLayout] = [:]
     var onClick: ((SessionGroup) -> Void)?
+    let hover = HoverPreview()
 
     private func makePanel(_ frame: NSRect, on screen: NSScreen) -> NSPanel {
         let p = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
@@ -297,6 +311,7 @@ final class Indicator {
     }
 
     func position(_ placement: Placement) {
+        hover.hide()
         self.placement = placement
         backingPanel?.orderOut(nil)
         backingPanel = nil
@@ -325,7 +340,15 @@ final class Indicator {
         for group in groups {
             let view = IndicatorView(frame: .zero)
             views[group] = view
-            view.onClick = { [weak self] in self?.onClick?(group) }
+            view.onHover = { [weak self, weak view] entered in
+                guard let self, let view else { return }
+                if entered { self.hover.enter(group, view: view) }
+                else { self.hover.hide(group) }
+            }
+            view.onClick = { [weak self] in
+                self?.hover.hide()
+                self?.onClick?(group)
+            }
             if let screen, let frame = placement.side(for: group).hitFrame(
                 left: screen.auxiliaryTopLeftArea, right: screen.auxiliaryTopRightArea) {
                 let panel = makePanel(frame, on: screen)
@@ -378,9 +401,11 @@ final class Indicator {
             guard let grid = grids[group] else { continue }
             views[group]?.show(display.signals, grid: grid, animate: animate, detail: display.detail)
         }
+        hover.refresh()
     }
 
     func open(_ menu: NSMenu, for group: SessionGroup) {
+        hover.hide()
         guard let view = views[group], let window = view.window else { return }
         let button = window.convertToScreen(view.convert(view.bounds, to: nil))
         let y = panels[group] != nil ? (window.screen?.auxiliaryTopRightArea?.minY ?? button.minY) : button.minY

@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private var previewEnd: DispatchWorkItem?
     private var menuOpen = false
+    private var loginStatus: SMAppService.Status?
+    private var readingLoginStatus = false
     private var asleep = false
     private lazy var monitor = ActivityMonitor { [weak self] result in
         self?.snapshot = result
@@ -37,6 +39,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         indicator.onClick = { [weak self] group in self?.showMenu(for: group) }
+        indicator.hover.board = { [weak self] group in
+            guard let self, !self.menuOpen, !self.asleep, self.preview?.group != group,
+                  !self.defaults.bool(forKey: "hideHoverPreview") else { return nil }
+            return self.boards[group]
+        }
+        updateLoginStatus()
         hooks.onChange = { [weak self] in self?.monitor.rescan() }
         NotificationCenter.default.addObserver(self, selector: #selector(powerChanged),
                                                name: .NSProcessInfoPowerStateDidChange, object: nil)
@@ -69,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { [weak self] in self?.render() }
     }
 
-    @objc private func sleep() { asleep = true; render() }
+    @objc private func sleep() { asleep = true; indicator.hover.hide(); render() }
     @objc private func wake() { asleep = false; position(); monitor.rescan() }
 
     @objc private func position() {
@@ -135,10 +143,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.toolTip = detail.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
+    // ServiceManagement can block the first click while it contacts the system.
+    // Read on launch and after dismissal, then confirm again when the user acts.
+    private func updateLoginStatus() {
+        guard !readingLoginStatus else { return }
+        readingLoginStatus = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let value = SMAppService.mainApp.status
+            DispatchQueue.main.async { [weak self] in
+                self?.loginStatus = value
+                self?.readingLoginStatus = false
+            }
+        }
+    }
+
     private func showMenu(for group: SessionGroup) {
         guard !menuOpen, let board = boards[group] else { return }
         menuOpen = true
-        defer { menuOpen = false }
+        defer { menuOpen = false; updateLoginStatus() }
         let menu = NSMenu()
         menu.minimumWidth = 226
         let heading = group == .all ? "NotchPulse" : "NotchPulse  ·  " + group.rawValue
@@ -211,6 +233,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.defaults.set(!self.defaults.bool(forKey: "static"), forKey: "static")
             self.render()
         }
+        style.row("Hover Preview", checked: !defaults.bool(forKey: "hideHoverPreview")) {
+            self.defaults.set(!self.defaults.bool(forKey: "hideHoverPreview"), forKey: "hideHoverPreview")
+        }
         let colors = menu.branch("Preview Signals", symbol: "paintpalette")
         colors.addItem(.sectionHeader(title: "Preview for 3 seconds"))
         if board.dots.count > 1 {
@@ -226,13 +251,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let sources = menu.branch("Agent Hooks", symbol: "bolt.horizontal.circle")
         sources.delegate = hooks
         sources.row("Agent Hooks")
-        let service = SMAppService.mainApp
-        let enabled = service.status == .enabled || service.status == .requiresApproval
-        let name = service.status == .requiresApproval ? "Approve Login Item…" : "Launch at Login"
+        let enabled = loginStatus == .enabled || loginStatus == .requiresApproval
+        let name = loginStatus == .requiresApproval ? "Approve Login Item…" : "Launch at Login"
         menu.row(name, checked: enabled) {
+            let service = SMAppService.mainApp
+            let status = service.status
             do {
-                if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
-                else if enabled { try service.unregister() }
+                if status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+                else if status == .enabled { try service.unregister() }
                 else {
                     try service.register()
                     if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
